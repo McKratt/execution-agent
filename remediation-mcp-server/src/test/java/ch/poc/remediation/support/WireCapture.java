@@ -53,7 +53,9 @@ public class WireCapture {
                     chain.doFilter(cachedRequest, cachedResponse);
                 }
                 finally {
-                    EXCHANGES.add(describe(cachedRequest, cachedResponse));
+                    if (!cachedRequest.isAsyncStarted()) {
+                        EXCHANGES.add(describe(cachedRequest, cachedResponse));
+                    }
                     cachedResponse.copyBodyToResponse();
                 }
             }
