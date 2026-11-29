@@ -517,16 +517,19 @@ NetworkPolicy, using the `prometheus.io/*` annotations or a `ServiceMonitor`.
 >   `./mvnw -B -f remediation-mcp-server/pom.xml clean verify` gave 131 unit tests (Surefire) and
 >   90 integration tests (Failsafe), 0 failures, 16 skipped. The 16 skipped are the two classes that
 >   need a real Keycloak (`RealmTokenExchangeIT`, `RemediationWithKeycloakIT`).
-> - **GitHub Actions, [run 46261616816](https://github.com/McKratt/execution-agent/actions/runs/46261616816)
->   (commit 51bc774).** The job `keycloak-realm-smoke` was green against a real Keycloak 26.8.2 (34
->   checks of `local/keycloak/smoke.sh`). In the job `mcp-server`, with nothing skipped,
->   `RealmTokenExchangeIT` (8 of 8) and 5 of the 6 tests of `RemediationWithKeycloakIT` passed against that
->   Keycloak. The sixth failed because of the HTTP/1.1 problem described under
->   [Limitations](#limitations-specific-to-this-server); it was the only failing test of the job.
-> - **Not yet confirmed by CI:** the fix of that failure (verified locally by `FirstRequestWithBodyIT`),
->   the container image of the server, and the Compose profile `app`. TODO-INTEGRATION: state here the
->   result of the CI run of commit 005988e (jobs `mcp-server`, `mcp-server-docker`, `keycloak-realm-smoke`,
->   `mcp-server-app-smoke`).
+> - **GitHub Actions, [run 46263594900](https://github.com/McKratt/execution-agent/actions/runs/46263594900)**
+>   (commit 1f1e94d, started by hand with `workflow_dispatch`): all 6 jobs green. In `mcp-server`, the
+>   Surefire run (131 tests) and the Failsafe run (90 tests) had 0 failures and **0 skipped**, among them
+>   `RealmTokenExchangeIT` (9 of 9) and `RemediationWithKeycloakIT` (7 of 7) against a real Keycloak 26.8.2
+>   started by Testcontainers. `keycloak-realm-smoke` ran 37 checks of `local/keycloak/smoke.sh`, 0 failed.
+>   `mcp-server-app-smoke` built the server's container from `remediation-mcp-server/Dockerfile`, started it with
+>   the Compose profile `app` and ran 21 checks of `local/keycloak/app-smoke.py` against it, 0 failed.
+>   `mcp-server-docker` (image build) was green too.
+> - **Scope of that evidence.** One run on one commit, with a fake third party (WireMock). It shows that this
+>   proof of concept behaves as described in those tests; it says nothing about production use, a real
+>   third-party service, a real model platform or load. The earlier runs, including three that failed for real
+>   defects (a test of the work in progress, an HTTP/1.1 problem, and a Keycloak realm that did not import),
+>   are listed in [`docs/API-NOTES.md`](docs/API-NOTES.md#107-ci-runs-and-what-they-showed), section 10.7.
 
 `remediation-mcp-server/` is an independent Maven project (`ch.poc:remediation-mcp-server:0.0.1-SNAPSHOT`,
 Java 25, Spring Boot 4.2.0, Spring AI 2.1.0). It is an **MCP server** (Streamable HTTP, `/mcp`) that
@@ -621,7 +624,7 @@ be read). What is **not verified**, and what the server cannot guarantee:
   protocol with sessions by default (`spring.ai.mcp.server.protocol: STREAMABLE`). Spring AI's `MODERN`
   protocol (revision 2026-07-28) is covered by `ModernProtocolIT` (3 tests: 401 with the resource
   metadata, 401 for a token of the wrong audience, a tool run for the user and `DENIED` for a viewer),
-  which was green locally and in the job `mcp-server` of run 46261616816. It uses the **fake** Keycloak
+  which was green locally and in the job `mcp-server` of run 46263594900. It uses the **fake** Keycloak
   only, and no real host was tried with it. The default is not changed.
 - Data exchanged through the connector is retained under Anthropic's standard policy: "The MCP
   connector is not covered by ZDR arrangements" (same page). Bedrock/AgentCore: **not verified**.
@@ -640,7 +643,7 @@ Spring AI, the MCP client reads the current user's token on the calling thread
 writes `Authorization: Bearer <JWT>`. A research PoC ran this with one shared client used with two
 different users, and each identity reached the server (a research PoC test, `ClientIT`, kept outside
 this repository; see [`docs/API-NOTES.md`](docs/API-NOTES.md), section 10.4). In this repository,
-`ReferenceHostIT` (2 tests, green locally and in run 46261616816) uses a scripted `ChatModel` that
+`ReferenceHostIT` (2 tests, green locally and in run 46263594900) uses a scripted `ChatModel` that
 emits a `tool_call`, a real MCP client that adds the Bearer from the user's context, and checks that the
 JWT is in the header, and appears neither in the prompts nor in the `_meta` of the request. Traps:
 
@@ -679,7 +682,7 @@ documents above. In the server: the token is read **only** from the validated
 the MCP transport context or from the tool arguments, and there is no tool that takes one.
 `ResourceServerSecurityIT.should_answer_401_when_the_valid_token_is_only_in_the_meta_of_the_request`
 checks that a valid token placed only in `_meta` gives 401 (the 27 tests of that class passed in run
-46261616816). If a misbehaving host sends a valid header **and** a JWT in an argument, the request is
+46263594900). If a misbehaving host sends a valid header **and** a JWT in an argument, the request is
 authenticated and the **MCP SDK itself** would print the whole JSON-RPC message, arguments included, when
 `io.modelcontextprotocol` is at DEBUG (observed by the author, `NoTokenLeakIT`). That is why the server
 pins that logger and two others at INFO (see the security model below). (The MCP 2026-07-28 header
@@ -715,10 +718,10 @@ stay reserved for the agent and its demo.
    is `operator`, `bob`/`bob` is `viewer`.
 
    The Keycloak image is a Maven/system property, `keycloak.image`, and `KEYCLOAK_IMAGE` for Compose.
-   The default is `quay.io/keycloak/keycloak:26.8.2`: it was pulled by Compose in the job
-   `keycloak-realm-smoke` of run 46261616816, and the job `mcp-server` of that run (which passed no
-   override) used the same default through Testcontainers. The fallback `docker.io/keycloak/keycloak:26.8.2`
-   exists on Docker Hub and was not tried.
+   The default is `quay.io/keycloak/keycloak:26.8.2`: Compose pulled it in the jobs
+   `keycloak-realm-smoke` and `mcp-server-app-smoke` of run 46263594900, and the job `mcp-server` of that run
+   passed no override (the `KEYCLOAK_IMAGE` variable was empty), so Testcontainers used the same default. The
+   fallback `docker.io/keycloak/keycloak:26.8.2` exists on Docker Hub and was never tried.
 
 2. **Start the server** (dry-run stays on). Everything except the secret has a local default in
    `application.yaml`, so only `MCP_CLIENT_SECRET` is needed:
@@ -740,9 +743,10 @@ stay reserved for the agent and its demo.
    server that reaches Keycloak under another host name (a Compose network) would see different issuers.
    That is why the Compose file pins `KC_HOSTNAME=http://localhost:8180`, and why the container uses the
    external issuer for the `iss` check but the internal names for the keys and the token endpoint
-   (`KEYCLOAK_JWK_SET_URI`, `KEYCLOAK_TOKEN_URI`). The pinned issuer was seen in run 46261616816
-   (`smoke.sh`: "discovery issuer is http://localhost:8180/realms/remediation"). The container itself
-   has not been seen running (see the CI section).
+   (`KEYCLOAK_JWK_SET_URI`, `KEYCLOAK_TOKEN_URI`). The pinned issuer was seen in run 46263594900:
+   `smoke.sh` ("discovery issuer is http://localhost:8180/realms/remediation") and, from inside the container
+   setup, `app-smoke.py` (`GET /.well-known/oauth-protected-resource` returned `authorization_servers` equal to
+   `['http://localhost:8180/realms/remediation']`).
 
 3. **Get a user token** (password grant, local only):
 
@@ -751,7 +755,7 @@ stay reserved for the agent and its demo.
      -d grant_type=password -d client_id=frontend -d username=alice -d password=alice | jq -r .access_token)
    ```
 
-   `smoke.sh` makes the same request for `alice` and `bob`. In run 46261616816 it found, for alice: `iss` pinned,
+   `smoke.sh` makes the same request for `alice` and `bob`. In run 46263594900 (37 checks, 0 failed) it found, for alice: `iss` pinned,
    `azp=frontend`, `aud` containing `remediation-mcp-server` and not `remediation-api`, a lifetime of 300 s,
    `jti` present, and `resource_access.remediation-mcp-server.roles == [operator]` (`[viewer]` for bob). Note
    that Keycloak serializes a single `aud` value as a **string**, not as an array. The `typ` of the
@@ -776,8 +780,16 @@ stay reserved for the agent and its demo.
    python3 -I app-smoke.py        # real MCP exchange against that container (standard library only)
    ```
 
-   TODO-INTEGRATION: not run by the author (no Docker). To be confirmed by the CI job
-   `mcp-server-app-smoke`; until then, treat this profile as unverified.
+   Not run by the author (no Docker); run by the CI job `mcp-server-app-smoke` in run 46263594900 (21 checks,
+   0 failed). Against the container, with a real Keycloak and the fake third party, that script saw: health `UP`;
+   `POST /mcp` without a token answered 401 with `resource_metadata`; the protected resource metadata answered 200;
+   the tokens of `other-app` and of `rogue-app` (right audience, wrong `azp`) answered 401; for alice,
+   `initialize`, `tools/list` (the four tools), `get_service_status` (`DONE`, `RUNNING`, 3 replicas for `shop-api`),
+   `restart_service` (`DRY_RUN`) and an unmanaged service (`UNKNOWN_SERVICE`); for bob, a read (`DONE`) and a
+   restart (`DENIED`); and no JWT-like string and no client secret in any response. The script proposes
+   `2025-06-18` in `initialize` and the server answered `2025-06-18` (log line `negotiated protocol version:
+   2025-06-18`, server running with `protocol: STREAMABLE`). That is what the log shows; it does not list the
+   versions the server supports.
 
 ### Configuration reference (`remediation-mcp-server/src/main/resources/application.yaml`)
 
@@ -845,8 +857,8 @@ Details, threats and limits are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md
    `downscope-assertion-grant-enforcer` is **not done**: it is not in the realm.
 5. **Rights come from roles, in the domain.** `operator` reads and writes, `viewer` reads, anything else
    is `DENIED`. The role is read from `resource_access.remediation-mcp-server.roles` of the JWT. That
-   location is confirmed on a real Keycloak 26.8.2: `RealmTokenExchangeIT` passed in run 46261616816,
-   alice as `operator` worked and bob as `viewer` was `DENIED` in `RemediationWithKeycloakIT`, and
+   location is confirmed on a real Keycloak 26.8.2: `RealmTokenExchangeIT` (9 of 9) passed in run 46263594900,
+   alice as `operator` worked and bob as `viewer` was `DENIED` in `RemediationWithKeycloakIT` (7 of 7), and
    `smoke.sh` checks the claim. The **exchanged** token T2 has no roles (`resource_access` is absent,
    checked by `smoke.sh`): the third party can only authorize on `aud` and `sub`, so the role check
    rests on this server.
@@ -893,13 +905,13 @@ invocations" (`server/tools.mdx`); that is a client-side SHOULD, not a server gu
 ```
 
 Results of the author's last local run (JDK 25, no Docker): 131 unit tests and 90 integration tests,
-0 failures, 16 skipped (below). From the repository root, Maven finds the wrapper's `.mvn` directory with
-`-f`: the job `mcp-server` of run 46261616816 ran exactly this command.
+0 failures, 16 skipped (below). In CI (run 46263594900, with Docker): the same 131 and 90, 0 skipped. From the repository root, Maven finds the wrapper's `.mvn` directory with
+`-f`: the job `mcp-server` of run 46263594900 ran exactly this command.
 
 - `*Test` classes (Surefire) cover the domain (`ServiceName`, `Caller`, `RemediationPolicy`), the application
   services (cooldown and rate limit with an injected `Clock`), the outgoing adapter (no security context, wrong
-  `sub`, exchange refused, I/O failure, third-party status, no HTTP call when failing closed) and 21 ArchUnit rules
-  (among them: the token never enters `domain` or `application`, no `client_credentials`, no OAuth2 request
+  `sub`, exchange refused, I/O failure, third-party status, no HTTP call when failing closed) and the ArchUnit rules (20 tests in `ArchitectureTest` in run 46263594900;
+  among them: the token never enters `domain` or `application`, no `client_credentials`, no OAuth2 request
   interceptor, `RestClient` only from the injected builder).
 - `*IT` classes (Failsafe, `@SpringBootTest`) use WireMock for a fake Keycloak (JWKS and `/token`) and for the
   fake third party, with RS256 JWTs signed in the test. `ResourceServerSecurityIT` is the audience matrix (the
@@ -916,10 +928,9 @@ Results of the author's last local run (JDK 25, no Docker): 131 unit tests and 9
   including `rogue-app`) and `RemediationWithKeycloakIT` (end to end, now 7 tests). They need Docker. Without
   Docker they are **skipped with an explicit message**, unless `-Drequire.docker=true` is set, in which case they
   **fail** (the author checked both: 14 skipped then, 2 errors "No Docker daemon is available ... REQUIRED").
-  CI sets that property. Run against the real Keycloak in run 46261616816 (before `rogue-app` was added):
-  `RealmTokenExchangeIT` 8 of 8, `RemediationWithKeycloakIT` 5 of 6. The tests added since (`rogue-app`
-  and the HTTP/1.1 fix) have not run against a real Keycloak yet. TODO-INTEGRATION: result of the CI run
-  of commit 005988e.
+  CI sets that property. In run 46263594900 both ran against a real Keycloak 26.8.2 with nothing skipped
+  (9 of 9 and 7 of 7), and the CI step that reads their reports (`tests > 0`, `skipped = failures = errors = 0`)
+  was green.
 - Test output goes to files (`target/*-reports/*-output.txt`), which CI scans for JWTs.
 
 ### CI
@@ -933,11 +944,13 @@ Results of the author's last local run (JDK 25, no Docker): 131 unit tests and 9
 | `keycloak-realm-smoke` | Starts Keycloak and the fake third party with Compose and runs `local/keycloak/smoke.sh` |
 | `mcp-server-app-smoke` | Starts the Compose profile `app` (the server in a container) and runs `local/keycloak/app-smoke.py` |
 
-At run 46261616816 (commit 51bc774): `keycloak-realm-smoke` green; `mcp-server` red because of the single test
-described below, so its checks after the build were skipped; `mcp-server-docker` skipped as a consequence;
-the agent's `build` and `docker` green. `mcp-server-app-smoke` did not exist yet.
-TODO-INTEGRATION: results of the CI run of commit 005988e for `mcp-server`, `mcp-server-docker` and
-`mcp-server-app-smoke`; nothing is claimed here until it is read.
+Run 46263594900 (commit 1f1e94d): all four jobs above green, and the agent's `build` and `docker` jobs green too.
+In `mcp-server` the steps "Check that the Keycloak ITs ran" (`RealmTokenExchangeIT` 9 tests, `RemediationWithKeycloakIT`
+7 tests, none skipped, no failure or error) and "Check that no JWT appears in test output" (27 output files
+scanned, no match) passed. Earlier runs failed for real reasons, kept in
+[`docs/API-NOTES.md`](docs/API-NOTES.md#107-ci-runs-and-what-they-showed): 46259739625 (a test of the work in
+progress), 46261616816 (HTTP/1.1, below) and 46263139257 (a realm description of 275 characters over Keycloak's
+255-character column limit, so Keycloak did not start).
 
 ### Limitations specific to this server
 
@@ -971,11 +984,12 @@ In short:
 - **Loggers pinned at INFO.** Lowering `io.modelcontextprotocol`, `org.springframework.ai.mcp` or
   `org.springframework.web.client`, or enabling `-Djdk.httpclient.HttpClient.log`, can print tokens.
 - **HTTP/1.1 is forced on both outgoing clients (third party and Keycloak).** The JDK HTTP client first tries an
-  h2c upgrade on a cleartext connection. In run 46261616816, `scale_service` failed with
+  h2c upgrade on a cleartext connection. In run 46261616816 (commit 51bc774), `scale_service` failed with
   `UPSTREAM_UNAVAILABLE` against WireMock: a POST **with a body** as the first request on a fresh connection is
   rejected (`Received RST_STREAM: Protocol error`). The author reproduced it in isolation (167 and 175 failures out of 200
   with the default client; 0 of 200 with HTTP/1.1 or when a request without a body opens the connection first)
-  and in the server's own path (`FirstRequestWithBodyIT`, red before the fix, green after). The local run had been
+  and in the server's own path (`FirstRequestWithBodyIT`, red before the fix, green after; green in CI in run
+  46263594900, where `RemediationWithKeycloakIT` also passed 7 of 7). The local run had been
   green because an earlier request without a body had always opened the connection: **the order of the
   tests hid it**. It is the behaviour already noted for WireMock in the project's testing guidance
   (wiremock issues #2637 and #3577, cited there, not re-read here). Whether a real, non-WireMock third party would
@@ -984,7 +998,7 @@ In short:
   tested with a fake Keycloak only.
 - **Keycloak has no LTS**; only the latest minor version receives fixes.
 - **The `typ` header of Keycloak access tokens** (the JOSE header, which Spring's `JwtTypeValidator` accepts if it is
-  `JWT` or absent): `RealmTokenExchangeIT` asserts exactly that on a real token and passed in run 46261616816, so
+  `JWT` or absent): `RealmTokenExchangeIT` asserts exactly that on a real token and passed in runs 46261616816 and 46263594900, so
   real tokens are accepted by this check. The test does not record which of the two values Keycloak uses.
   (Not to be confused with the `typ=Bearer` claim in the token payload.)
 
