@@ -523,10 +523,19 @@ Sources: tag `v2.1.0` of spring-ai (`.adoc` files under `spring-ai-docs/src/main
   `@McpTool.McpAnnotations` has `readOnlyHint` (default `false`), `destructiveHint` (default `true`), `idempotentHint` (default `false`),
   `openWorldHint` (default `true`) [verified; the values were returned by `tools/list` in the PoC]. Declare all four.
 - **Properties [verified in `McpServerProperties` and related classes]:** `spring.ai.mcp.server.protocol` = `SSE | STREAMABLE | STATELESS | MODERN`
-  (code default `STREAMABLE`; `MODERN` = revision 2026-07-28, new in 2.1.0), `type` = `SYNC | ASYNC`,
+  (Spring AI's own code default is `STREAMABLE`; **this module sets `MODERN` as its default**, `${REMEDIATION_MCP_PROTOCOL:MODERN}`; `MODERN` = revision 2026-07-28, new in 2.1.0), `type` = `SYNC | ASYNC`,
   `streamable-http.mcp-endpoint` (default `/mcp`), `tool-callback-converter` (default `true`: every `ToolCallback` and `ToolCallbackProvider` bean
   is also published as an MCP tool). The session idle timeout is not a property; it is set through a
-  `McpServerCustomizer<WebMvcStreamableServerTransportProvider.Builder>` bean.
+  `McpServerCustomizer<WebMvcStreamableServerTransportProvider.Builder>` bean, and Spring AI ignores that bean under `MODERN`.
+- **`MODERN` properties and behaviour [verified].** Prefix `spring.ai.mcp.server.modern` (`McpServerModernProperties`,
+  `auto-configurations/mcp/spring-ai-autoconfigure-mcp-server-common/.../properties/` at spring-ai tag v2.1.0): `mcp-endpoint` (`/mcp`, POST only),
+  `supported-versions` (default: the latest revision only), `subscriptions` (default `true`), `max-request-size` (default 16 MB), `keep-alive-interval` (30 s),
+  `request-state-secret` (absent: a random key per instance), `discover-ttl` 0 and `discover-cache-scope` private, `list-ttl` 0. The module sets
+  `subscriptions: false` and `max-request-size: 64KB`. In the SDK 2.2.0 sources (`io/modelcontextprotocol/modern/server/McpServer.java`, in the `mcp-core` sources jar) an
+  `initialize` without a modern version is answered with `UNSUPPORTED_PROTOCOL_VERSION` ("this server does not support the initialize handshake"):
+  the modern server is **not dual-era**. `ParamHeaderValidator` logs argument values at DEBUG when it rejects a parameter-header call (not used here).
+  `ModernTransportLifecycle.stop()` (`.../McpServerModernWebMvcAutoConfiguration.java`) calls `WebMvcModernServerTransport.closeGracefully()`, which sets `closing = true`
+  (`mcp/transport/mcp-spring-webmvc/.../WebMvcModernServerTransport.java`); nothing resets it in `start()` (found by the author as HTTP 503 after a context pause/restore).
 - **Request thread [verified by run].** With `type: SYNC` on a servlet stack, tools run on the HTTP request thread
   (`McpServerAutoConfiguration.servletMcpSyncServerCustomizer` sets `immediateExecution(true)`), and `SecurityContextHolder` returns the
   `JwtAuthenticationToken` inside a `@McpTool` method. Not valid for `ASYNC`; `STATELESS` and `MODERN` with security are **unverified**.
@@ -541,7 +550,17 @@ Sources: tag `v2.1.0` of spring-ai (`.adoc` files under `spring-ai-docs/src/main
 - **`_meta` leak [verified by run].** `SyncMcpToolCallback` converts the whole `ToolContext` (except the `exchange` key) into the `_meta` of the MCP
   request by default (`ToolContextToMcpMetaConverter.defaultConverter()`). A `ToolContextToMcpMetaConverter.noOp()` bean is documented
   (`mcp-client-boot-starter-docs.adoc`); `ReferenceHostIT` registers it and checks that a `ToolContext` entry (`tenant`) does not reach the server's `_meta`. The server itself has no MCP client, so the converter is a client-side concern.
-- **[verified by run] by this module.** The MCP SDK validates tool arguments against the JSON schema **before** the application code runs: a missing or mistyped argument gives `isError=true` with a text that names the property or type, never the value. `type: SYNC` plus `protocol: MODERN` keeps the security context on the request thread and passes `ModernProtocolIT` with a fake Keycloak (3 tests; locally and in run 46261616816). The client's `DELETE` that closes a session is not sent through the `transportContextProvider` (the calling thread's token is not available to it), so a host that reads the token from a `ThreadLocal` leaves the session open and the server's graceful shutdown waits (30 s). `spring.ai.mcp.server.tool-callback-converter: false` is set but not tested on its own (the application has no `ToolCallback` bean).
+- **[verified by run] by this module.** The MCP SDK validates tool arguments against the JSON schema **before** the application code runs: a missing or mistyped argument gives `isError=true` with a text that names the property or type, never the value. `type: SYNC` plus `protocol: MODERN` keeps the security context on the request thread and passed an earlier 3-test `ModernProtocolIT` with a fake Keycloak (locally and in CI); since the default switched, `ModernProtocolIT` has 12 tests and `StreamableFallbackIT` 10 (local run, JDK 25, below). With `STREAMABLE`, the client's `DELETE` that closes a session is not sent through the `transportContextProvider` (the calling thread's token is not available to it), so a host that reads the token from a `ThreadLocal` leaves the session open and the server's graceful shutdown waits (30 s). `spring.ai.mcp.server.tool-callback-converter: false` is set but not tested on its own (the application has no `ToolCallback` bean).
+- **[verified by run] by this module, local run (JDK 25), default `MODERN`.** The default is proven with no property set (the modern transport bean is present, the
+  session-based provider absent) and by mutation (default put back to `STREAMABLE`: `ModernProtocolIT` 10 red, `RemediationFlowIT` 17 in error, `ResourceServerSecurityIT` 2 red;
+  restored). `server/discover` answers `supportedVersions == ["2026-07-28"]` (expected value from `schema/2026-07-28/schema.ts` `LATEST_PROTOCOL_VERSION`), 401 without a token, 200 with one;
+  the 27-case audience matrix is replayed through it. No `Mcp-Session-Id` and no `initialize`. A classic `initialize` gets HTTP 400 and JSON-RPC `-32022`. Missing
+  `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name`: 400 `-32020`; no `params`: 400 `-32602`; unknown method: 404 `-32601`; body over 64 KB: 413. The Spring AI 2.1.0 client
+  (`SyncModernMcpToolCallbackProvider`, `io.modelcontextprotocol.modern.client`) speaks the revision; a `ThreadLocal` token set by the `transportContextProvider` reaches the
+  `McpHttpRequestCustomizer` through the `McpTransportContext` and goes in the header only; `ToolContextToMcpMetaConverter.noOp()` keeps a `ToolContext` entry out of the body
+  (negative control with `defaultConverter()`: it goes in). At DEBUG, `io.modelcontextprotocol.modern.JsonRpc` prints a JWT passed as a tool argument; the logger is pinned at INFO.
+  **Not proven:** the 16 real-Keycloak tests and the container smoke on `MODERN`, any real host, `Origin` validation, and the client auto-configuration
+  `spring.ai.mcp.client.streamable-http.connections.<n>.protocol=MODERN` (the client starter is not a dependency of the module).
 - **Client protocol.** `spring.ai.mcp.client.streamable-http.connections.<name>.protocol` is `LEGACY` (default) or `MODERN` [verified].
 
 ### 10.5 MCP specification and model platforms
@@ -578,18 +597,19 @@ Files are in https://github.com/modelcontextprotocol/modelcontextprotocol (`main
 ### 10.6 Unverified points
 
 1. Anthropic: header transport, invisibility to the model, logging and retention of the token (the connector is not covered by ZDR); compatibility of the
-   connector with MCP 2026-07-28. OpenAI and Bedrock documentation.
+   connector with MCP 2026-07-28, the module's default, which refuses a classic `initialize` (the connector documentation links to 2025-11-25). Whether any real host speaks
+   2026-07-28. OpenAI and Bedrock documentation.
 2. The JSON of the downscoping policy `downscope-assertion-grant-enforcer`, which is **not done**; the syntax of a default value in `${VAR}` realm substitution;
    whether a minimal realm without the `basic` and `acr` scopes imports.
 3. The exact value of the JOSE header `typ` of a Keycloak 26.8 access token: `RealmTokenExchangeIT` asserts it is absent or `JWT` (passed in runs 46261616816 and 46263594900)
    but does not record which.
 4. The `docker.io/keycloak/keycloak:26.8.2` fallback image (never pulled by this project).
-5. `STATELESS` with Spring Security; `type: ASYNC` and the security context; `spring.ai.mcp.server.tool-callback-converter: false` on its own.
+5. `STATELESS` with Spring Security; `type: ASYNC` and the security context; the Spring AI modern transport after a stop/start (known 503 bug, 10.4); `spring.ai.mcp.server.tool-callback-converter: false` on its own.
 6. The JDK client's header log (`-Djdk.httpclient.HttpClient.log`) and the `jdk.httpclient` logger; `Origin` validation (DNS rebinding), which the MCP transport
    specification asks for and the module does not do.
 7. Whether a real, non-WireMock third party would reject a POST with a body as the first request of an h2c upgrade (the module forces HTTP/1.1).
 8. Everything outside the scope of run 46263594900: a real third-party service, `REMEDIATION_DRY_RUN=false` in the container, load, a real model platform,
-   and the versions the server supports (the smoke script only saw `2025-06-18` proposed and answered).
+   and the versions a real host supports.
 
 ### 10.7 CI runs and what they showed
 
