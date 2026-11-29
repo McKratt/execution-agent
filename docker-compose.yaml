@@ -1,0 +1,62 @@
+# Local development environment.
+#
+#   docker compose up -d                  # Mailpit + WireMock demo target
+#   SPRING_PROFILES_ACTIVE=local ./mvnw spring-boot:run   # agent on the host (recommended)
+#   docker compose --profile app up -d --build            # or: agent in a container too
+#
+# Ports are bound to 127.0.0.1 only.
+name: agent-monitoring
+
+services:
+  # SMTP sink with a web UI: every e-mail sent by the agent is visible at http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "127.0.0.1:1025:1025"   # SMTP (no auth, no TLS)
+      - "127.0.0.1:8025:8025"   # web UI
+    restart: unless-stopped
+
+  # Demo monitored application (stubs in local/wiremock/mappings, HTTP Basic demo/demo).
+  # Admin API: http://localhost:8089/__admin
+  wiremock:
+    image: wiremock/wiremock:3.13.2
+    ports:
+      - "127.0.0.1:8089:8080"
+    volumes:
+      - ./local/wiremock:/home/wiremock:ro
+    restart: unless-stopped
+
+  # Optional: the agent itself, built from the Dockerfile (compose profile "app").
+  # AWS credentials only through a read-only mount of ~/.aws and AWS_PROFILE, never hard-coded.
+  # The container runs with your UID/GID so that it can read ~/.aws (files are usually mode 600):
+  #   LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose --profile app up -d --build
+  # AWS IAM Identity Center (SSO) profiles need a valid cached token: run `aws sso login` on the
+  # host first (the read-only mount prevents token refresh inside the container).
+  app:
+    profiles: ["app"]
+    build: .
+    depends_on:
+      - mailpit
+      - wiremock
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      # Inside the compose network the demo services are reached by service name.
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      TARGET_BASE_URL: http://wiremock:8080
+      # The AWS SDK resolves ~/.aws from HOME.
+      HOME: /home/app
+      AWS_PROFILE: ${AWS_PROFILE:-default}
+      AWS_REGION: ${AWS_REGION:-eu-central-2}
+      # Required by the application (it fails fast at start-up when empty).
+      BEDROCK_GUARDRAIL_ID: ${BEDROCK_GUARDRAIL_ID:-}
+      BEDROCK_GUARDRAIL_VERSION: ${BEDROCK_GUARDRAIL_VERSION:-}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-eu.anthropic.claude-sonnet-4-5-20250929-v1:0}
+    volumes:
+      - ${HOME}/.aws:/home/app/.aws:ro

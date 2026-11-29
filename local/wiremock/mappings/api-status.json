@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "GET",
+    "urlPath": "/api/status",
+    "basicAuthCredentials": {
+      "username": "demo",
+      "password": "demo"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "bodyFileName": "api-status.json"
+  }
+}

@@ -1,0 +1,17 @@
+# Only mvnw, .mvn/, pom.xml and src/ are needed to build the image.
+.git/
+.github/
+.idea/
+.vscode/
+*.iml
+.DS_Store
+target/
+docs/
+k8s/
+local/
+*.md
+docker-compose.yaml
+Dockerfile
+.dockerignore
+.env
+*.log

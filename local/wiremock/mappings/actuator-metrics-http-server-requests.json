@@ -1,0 +1,30 @@
+{
+  "request": {
+    "method": "GET",
+    "urlPath": "/actuator/metrics/http.server.requests",
+    "basicAuthCredentials": {
+      "username": "demo",
+      "password": "demo"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "name": "http.server.requests",
+      "baseUnit": "seconds",
+      "measurements": [
+        { "statistic": "COUNT", "value": 1842.0 },
+        { "statistic": "TOTAL_TIME", "value": 951.3 },
+        { "statistic": "MAX", "value": 30.002 }
+      ],
+      "availableTags": [
+        { "tag": "status", "values": ["200", "500", "503"] },
+        { "tag": "exception", "values": ["none", "CannotGetJdbcConnectionException"] },
+        { "tag": "uri", "values": ["/api/orders", "/api/products", "/actuator/health"] }
+      ]
+    }
+  }
+}

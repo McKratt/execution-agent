@@ -1,0 +1,24 @@
+# Build output
+target/
+
+# IDE files
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# OS files
+.DS_Store
+
+# Local secrets: never commit them
+.env
+k8s/secret.yaml
+*.local.yaml
+# ... but keep the Spring "local" profile, which contains no secret
+!src/main/resources/application-local.yaml
+
+# Logs
+*.log
+logs/

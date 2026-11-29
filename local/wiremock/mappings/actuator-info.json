@@ -1,0 +1,25 @@
+{
+  "request": {
+    "method": "GET",
+    "urlPath": "/actuator/info",
+    "basicAuthCredentials": {
+      "username": "demo",
+      "password": "demo"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "app": {
+        "name": "demo-app",
+        "version": "1.4.2"
+      },
+      "build": {
+        "time": "2026-11-20T09:12:00Z"
+      }
+    }
+  }
+}

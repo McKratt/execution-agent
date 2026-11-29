@@ -1,0 +1,28 @@
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      spring-boot:
+        patterns:
+          - "org.springframework.boot*"
+      spring-ai:
+        patterns:
+          - "org.springframework.ai*"
+    ignore:
+      # Keep aligned with the AWS SDK version used by Spring AI; bump together with spring-ai.
+      # (pom.xml property aws-sdk.version, imported as software.amazon.awssdk:bom)
+      - dependency-name: "software.amazon.awssdk:*"
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

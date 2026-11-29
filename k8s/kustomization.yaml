@@ -1,0 +1,30 @@
+# Kustomize entry point: kubectl apply -k k8s/
+#
+# The Secret is NOT part of this kustomization on purpose: create agent-monitoring-secrets
+# yourself (see README.md, "Kubernetes deployment") or with External Secrets / Sealed Secrets.
+# k8s/secret.example.yaml only documents the expected keys.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: agent-monitoring
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: agent-monitoring
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - configmap.yaml
+  - configmap-targets.yaml
+  - deployment.yaml
+  - service.yaml
+  - networkpolicy.yaml
+
+# Replace with the registry/tag the image was pushed to.
+images:
+  - name: agent-monitoring
+    newName: registry.example.com/agent-monitoring
+    newTag: 0.0.1-SNAPSHOT

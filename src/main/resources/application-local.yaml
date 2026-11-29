@@ -1,0 +1,46 @@
+# Local development profile (SPRING_PROFILES_ACTIVE=local), used with docker-compose.yaml:
+# Mailpit as SMTP server (UI http://localhost:8025) and WireMock as demo target (port 8089).
+# No secret here: demo/demo are the credentials of the local WireMock stubs only.
+# AWS: credentials from AWS_PROFILE (or any source of the default chain), region from AWS_REGION,
+# guardrail from BEDROCK_GUARDRAIL_ID / BEDROCK_GUARDRAIL_VERSION (see application.yaml).
+# SMTP_HOST, SMTP_PORT and TARGET_BASE_URL are overridden by the compose "app" service.
+
+spring:
+  mail:
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:1025}
+    username: ""
+    password: ""
+    properties:
+      "[mail.smtp.auth]": false
+      "[mail.smtp.starttls.enable]": false
+
+monitoring:
+  poll-interval: PT30S
+  initial-delay: PT5S
+  notifications:
+    dry-run: false
+  # Replaces the default target list of application.yaml.
+  targets:
+    - name: demo-app
+      base-url: ${TARGET_BASE_URL:http://localhost:8089}
+      username: demo
+      password: demo
+      check-paths:
+        - /actuator/health
+      allowed-paths:
+        - /actuator/health
+        - /actuator/info
+        - /actuator/metrics
+        - /api/status
+      expected-status: 200
+      max-latency: PT2S
+      expect-health-up: true
+      users-emails:
+        - ops-demo@example.com
+      connect-timeout: PT2S
+      read-timeout: PT5S
+
+logging:
+  level:
+    ch.poc.agentmonitoring: DEBUG

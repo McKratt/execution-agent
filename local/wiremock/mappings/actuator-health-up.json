@@ -1,0 +1,26 @@
+{
+  "scenarioName": "demo-health",
+  "requiredScenarioState": "Healthy",
+  "request": {
+    "method": "GET",
+    "urlPath": "/actuator/health",
+    "basicAuthCredentials": {
+      "username": "demo",
+      "password": "demo"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "status": "UP",
+      "components": {
+        "db": {
+          "status": "UP"
+        }
+      }
+    }
+  }
+}

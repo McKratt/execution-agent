@@ -1,0 +1,23 @@
+# Internal Service for actuator health and Prometheus scraping only (the agent has no business API).
+# The prometheus.io/* annotations are a convention honoured only by scrape configurations that
+# use them; with the Prometheus Operator, create a ServiceMonitor selecting this Service instead
+# (port: http, path: /actuator/prometheus).
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-monitoring
+  labels:
+    app.kubernetes.io/name: agent-monitoring
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/path: /actuator/prometheus
+    prometheus.io/port: "8080"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: agent-monitoring
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

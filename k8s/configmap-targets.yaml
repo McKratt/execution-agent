@@ -1,0 +1,41 @@
+# Monitored applications. Mounted read-only at /config/targets.yaml and imported by
+# spring.config.import (MONITORING_TARGETS_FILE). This list REPLACES the default single-target
+# list of application.yaml as a whole (Spring Boot never merges lists).
+#
+# No secret in this file: ${SHOP_USERNAME} / ${SHOP_PASSWORD} are resolved at start-up from the
+# environment variables of the agent-monitoring-secrets Secret. Add one pair of variables per
+# target that needs HTTP Basic authentication.
+#
+# allowed-paths: the only path prefixes the AI agent may read with its fetch tool (GET only,
+# segment-boundary prefixes, no redirects). Never allow sensitive endpoints such as
+# /actuator/env, /actuator/configprops, /actuator/heapdump or /actuator/threaddump.
+#
+# users-emails: the only possible recipients of the end-user e-mails for this target; the model
+# never chooses or sees them.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-monitoring-targets
+  labels:
+    app.kubernetes.io/name: agent-monitoring
+data:
+  targets.yaml: |
+    monitoring:
+      targets:
+        - name: shop
+          base-url: http://shop.shop.svc.cluster.local:8080
+          username: ${SHOP_USERNAME}
+          password: ${SHOP_PASSWORD}
+          check-paths:
+            - /actuator/health
+          allowed-paths:
+            - /actuator/health
+            - /actuator/info
+            - /actuator/metrics
+          expected-status: 200
+          max-latency: PT2S
+          expect-health-up: true
+          users-emails:
+            - shop-users@example.com
+          connect-timeout: PT2S
+          read-timeout: PT5S

@@ -1,0 +1,64 @@
+# Shared integration-test profile (activate with @ActiveProfiles("it")).
+# - The scheduler is disabled: tests call MonitoringCycle.run() directly.
+# - The target points to the WireMock server started by @EnableWireMock (wiremock.server.baseUrl).
+# - SMTP points to GreenMail (ServerSetupTest.SMTP = localhost:3025, no auth, no TLS).
+# - AWS: dummy static credentials so that no credential chain lookup happens; ITs must replace
+#   the ChatModel and/or ContentScreener with @MockitoBean - no real AWS call is ever made.
+
+spring:
+  ai:
+    bedrock:
+      aws:
+        region: eu-central-2
+        access-key: it-dummy-access-key
+        secret-key: it-dummy-secret-key
+      converse:
+        chat:
+          model: it-dummy-model
+  mail:
+    host: localhost
+    port: 3025
+    username: ""
+    password: ""
+    properties:
+      "[mail.smtp.auth]": false
+      "[mail.smtp.starttls.enable]": false
+
+monitoring:
+  poll-interval: PT1H
+  initial-delay: PT1H
+  investigation-cooldown: PT30M
+  notification-cooldown: PT1H
+  max-investigations-per-hour: 20
+  scheduler:
+    enabled: false
+  http:
+    max-response-bytes: 16384
+  ai:
+    guardrail:
+      id: it-guardrail
+      version: "1"
+      apply-to-converse: true
+    max-tool-calls: 10
+  notifications:
+    from: monitoring-agent@it.example.com
+    dry-run: false
+  targets:
+    - name: shop
+      base-url: ${wiremock.server.baseUrl}
+      username: monitor
+      password: it-secret
+      check-paths:
+        - /actuator/health
+      allowed-paths:
+        - /actuator/health
+        - /actuator/metrics
+        - /api/status
+      expected-status: 200
+      max-latency: PT2S
+      expect-health-up: true
+      users-emails:
+        - user1@it.example.com
+        - user2@it.example.com
+      connect-timeout: PT1S
+      read-timeout: PT2S

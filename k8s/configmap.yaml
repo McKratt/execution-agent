@@ -1,0 +1,46 @@
+# Non-secret settings, consumed by the Deployment with envFrom. Every variable is a placeholder of
+# src/main/resources/application.yaml (except JAVA_TOOL_OPTIONS, read by the JVM).
+# A ConfigMap change is not picked up by a running pod:
+#   kubectl -n agent-monitoring rollout restart deployment/agent-monitoring
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-monitoring-config
+  labels:
+    app.kubernetes.io/name: agent-monitoring
+data:
+  # Polling: delay between the end of a cycle and the start of the next one (fixed delay, cycles
+  # never overlap). ISO-8601 (PT30S, PT5M, PT1H) or simple format (30s, 5m, 1h).
+  MONITORING_POLL_INTERVAL: "PT5M"
+  MONITORING_INITIAL_DELAY: "PT30S"
+  # Same anomaly (same fingerprint) of a target is not sent again to the LLM within this delay.
+  MONITORING_INVESTIGATION_COOLDOWN: "PT30M"
+  # Minimum delay between two e-mails to the users of a target.
+  MONITORING_NOTIFICATION_COOLDOWN: "PT1H"
+  # Cost guard: at most this many AI investigations start in any rolling hour, over all targets.
+  # Anomalies above the cap are reported without AI analysis (status NOT_INVESTIGATED).
+  MONITORING_MAX_INVESTIGATIONS_PER_HOUR: "20"
+  MONITORING_NOTIFICATIONS_FROM: "monitoring-agent@example.com"
+  # "true": e-mails are only logged (target, severity, subject, recipient count), never sent.
+  # Set to "false" once the SMTP settings and the recipients have been validated.
+  MONITORING_NOTIFICATIONS_DRY_RUN: "true"
+  # Maximum number of tool calls of one investigation (spring.ai.tools.limits.max-total-tool-calls).
+  MONITORING_AI_MAX_TOOL_CALLS: "10"
+  # Targets file mounted from the agent-monitoring-targets ConfigMap (k8s/configmap-targets.yaml).
+  MONITORING_TARGETS_FILE: "/config/targets.yaml"
+
+  # Amazon Bedrock. The guardrail must exist in this Region (to confirm for cross-Region inference).
+  AWS_REGION: "eu-central-2"
+  BEDROCK_MODEL_ID: "eu.anthropic.claude-sonnet-4-5-20250929-v1:0"
+  BEDROCK_GUARDRAIL_ID: "<GUARDRAIL_ID>"
+  # A published version number; avoid DRAFT outside experiments.
+  BEDROCK_GUARDRAIL_VERSION: "1"
+
+  # SMTP relay (credentials in the Secret: SMTP_USERNAME, SMTP_PASSWORD).
+  SMTP_HOST: "smtp.example.com"
+  SMTP_PORT: "587"
+  SMTP_AUTH: "true"
+  SMTP_STARTTLS: "true"
+
+  # Container-aware JVM settings; /tmp is an emptyDir (read-only root filesystem).
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=/tmp"

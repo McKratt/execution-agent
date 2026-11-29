@@ -1,0 +1,104 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-monitoring
+  labels:
+    app.kubernetes.io/name: agent-monitoring
+spec:
+  # Exactly one instance. The scheduler, the investigation de-duplication state and the e-mail
+  # cooldowns live in memory and are single-instance: two pods would probe, call the LLM and
+  # e-mail users twice. Scaling out needs leader election (e.g. ShedLock or a Kubernetes Lease)
+  # and shared state.
+  replicas: 1
+  # Recreate (not RollingUpdate) so that an old and a new pod never run cycles at the same time
+  # during a rollout. Accepted cost: a short monitoring gap while the new pod starts.
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent-monitoring
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent-monitoring
+    spec:
+      serviceAccountName: agent-monitoring
+      # The agent does not call the Kubernetes API. IRSA and EKS Pod Identity inject their own
+      # projected token volume, independent of this flag (verify on the cluster).
+      automountServiceAccountToken: false
+      # No Docker-link style environment variables for the Services of the namespace.
+      enableServiceLinks: false
+      # Must exceed the application's own shutdown budget (application.yaml): 5 s per lifecycle
+      # phase (spring.lifecycle.timeout-per-shutdown-phase) + 25 s for a running monitoring cycle
+      # (spring.task.scheduling.shutdown.await-termination-period), plus a small margin.
+      terminationGracePeriodSeconds: 35
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent-monitoring
+          image: agent-monitoring
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: agent-monitoring-config
+            - secretRef:
+                name: agent-monitoring-secrets
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          # Generous start-up budget (up to 150 s), then fast liveness/readiness checks.
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              memory: 768Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: targets
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: targets
+          configMap:
+            name: agent-monitoring-targets
+            items:
+              - key: targets.yaml
+                path: targets.yaml

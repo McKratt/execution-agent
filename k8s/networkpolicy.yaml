@@ -1,0 +1,78 @@
+# Network isolation of the agent pod. Requires a CNI that enforces NetworkPolicy (Calico, Cilium,
+# the VPC CNI with network policy enabled on EKS, ...); otherwise it is silently ignored.
+#
+# Limits of the standard NetworkPolicy API:
+#   - No FQDN rules: Bedrock (bedrock-runtime.<region>.amazonaws.com), STS and an external SMTP
+#     relay can only be allowed by port and IP range. Rules below therefore open 443 and the SMTP
+#     port to any address. For FQDN-level egress use a CNI extension (CiliumNetworkPolicy
+#     toFQDNs, Calico DNS policies), an egress proxy/gateway, or VPC endpoints (PrivateLink) for
+#     Bedrock and STS restricted with an ipBlock on the VPC CIDR.
+#   - Kubelet health probes come from the node; most CNIs allow them regardless of the ingress
+#     rules below (verify on your CNI).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-monitoring
+  labels:
+    app.kubernetes.io/name: agent-monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: agent-monitoring
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Actuator / Prometheus scraping from the monitoring namespace only (adapt the name).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    # DNS (CoreDNS / kube-dns in kube-system).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # HTTPS: Amazon Bedrock runtime and STS (IRSA web identity). See the FQDN limitation above.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - port: 443
+          protocol: TCP
+    # EKS Pod Identity Agent (link-local, host network). Only needed with Pod Identity; whether a
+    # NetworkPolicy applies to this address depends on the CNI (verify on the cluster).
+    - to:
+        - ipBlock:
+            cidr: 169.254.170.23/32
+      ports:
+        - port: 80
+          protocol: TCP
+    # SMTP relay (SMTP_PORT, submission with STARTTLS).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - port: 587
+          protocol: TCP
+    # Monitored targets: one entry per target (example: the "shop" target of
+    # configmap-targets.yaml, in namespace "shop", port 8080). External targets: use an ipBlock.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: shop
+      ports:
+        - port: 8080
+          protocol: TCP

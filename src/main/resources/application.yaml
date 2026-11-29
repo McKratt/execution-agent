@@ -1,0 +1,156 @@
+# Agent Monitoring - main configuration.
+# Every value that differs per environment is an environment-variable placeholder:
+# non-secret values come from the Kubernetes ConfigMap, secrets from the Kubernetes Secret.
+# The list of targets can be replaced as a whole by an extra YAML file mounted from a ConfigMap
+# (see spring.config.import below). Do NOT override single list items with relaxed-binding
+# environment variables such as MONITORING_TARGETS_0_PASSWORD: Spring Boot would replace the
+# whole list. Reference secrets with placeholders instead, as done below.
+
+spring:
+  application:
+    name: agent-monitoring
+  # Graceful shutdown (Kubernetes sends SIGTERM, then SIGKILL after terminationGracePeriodSeconds,
+  # 35 s in k8s/deployment.yaml): at most 5 s per lifecycle phase (web server drain), then up to
+  # 25 s for a running monitoring cycle to finish. A longer investigation is abandoned.
+  lifecycle:
+    timeout-per-shutdown-phase: 5s
+  task:
+    scheduling:
+      shutdown:
+        await-termination: true
+        await-termination-period: 25s
+  config:
+    # Optional targets file mounted from a ConfigMap in Kubernetes (k8s/configmap-targets.yaml).
+    import: optional:file:${MONITORING_TARGETS_FILE:/config/targets.yaml}
+
+  ai:
+    model:
+      chat: bedrock-converse
+    bedrock:
+      aws:
+        # Credentials: no access-key/secret-key here on purpose. Spring AI then uses the AWS
+        # DefaultCredentialsProvider (EKS Pod Identity or IRSA on the ServiceAccount).
+        region: ${AWS_REGION:eu-central-2}
+        timeout: PT2M
+        connection-timeout: PT5S
+        socket-timeout: PT90S
+      converse:
+        chat:
+          # Model or inference profile id, e.g. the EU cross-region inference profile below.
+          model: "${BEDROCK_MODEL_ID:eu.anthropic.claude-sonnet-4-5-20250929-v1:0}"
+          temperature: 0.1
+          max-tokens: 2048
+    chat:
+      client:
+        observations:
+          log-prompt: false
+          log-completion: false
+      observations:
+        log-prompt: false
+        log-completion: false
+        include-error-logging: false
+    tools:
+      # Tool errors are sent back to the model as messages instead of aborting the call.
+      throw-exception-on-error: false
+      observations:
+        include-content: false
+      limits:
+        max-total-tool-calls: ${monitoring.ai.max-tool-calls}
+        max-calls-per-tool-default: 6
+        max-calls-per-tool:
+          "[notifyEndUsers]": 1
+        on-limit-exceeded: return-error-response
+      confirmation:
+        # No tool of this agent is marked requiresConfirmation; kept at the default.
+        enabled: true
+
+  mail:
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      "[mail.smtp.auth]": ${SMTP_AUTH:true}
+      "[mail.smtp.starttls.enable]": ${SMTP_STARTTLS:true}
+      "[mail.smtp.connectiontimeout]": 5000
+      "[mail.smtp.timeout]": 10000
+      "[mail.smtp.writetimeout]": 10000
+
+  http:
+    clients:
+      # Use the JDK HttpClient everywhere (production and tests) instead of auto-detection, so
+      # that test-only libraries on the classpath (Jetty client from WireMock) do not change it.
+      imperative:
+        factory: jdk
+      connect-timeout: PT2S
+      read-timeout: PT10S
+
+server:
+  port: 8080
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      # Liveness/readiness groups (/actuator/health/liveness, /actuator/health/readiness).
+      probes:
+        enabled: true
+      show-details: never
+  observations:
+    key-values:
+      application: ${spring.application.name}
+
+monitoring:
+  poll-interval: ${MONITORING_POLL_INTERVAL:PT5M}
+  initial-delay: ${MONITORING_INITIAL_DELAY:PT30S}
+  investigation-cooldown: ${MONITORING_INVESTIGATION_COOLDOWN:PT30M}
+  notification-cooldown: ${MONITORING_NOTIFICATION_COOLDOWN:PT1H}
+  # Cost guard: at most this many AI investigations start in any rolling hour (all targets).
+  # Anomalies above the cap are reported without AI analysis (status NOT_INVESTIGATED).
+  max-investigations-per-hour: ${MONITORING_MAX_INVESTIGATIONS_PER_HOUR:20}
+  scheduler:
+    enabled: ${MONITORING_SCHEDULER_ENABLED:true}
+  http:
+    max-response-bytes: ${MONITORING_HTTP_MAX_RESPONSE_BYTES:16384}
+  ai:
+    guardrail:
+      id: ${BEDROCK_GUARDRAIL_ID}
+      version: ${BEDROCK_GUARDRAIL_VERSION}
+      apply-to-converse: ${BEDROCK_GUARDRAIL_APPLY_TO_CONVERSE:true}
+    max-tool-calls: ${MONITORING_AI_MAX_TOOL_CALLS:10}
+  notifications:
+    from: ${MONITORING_NOTIFICATIONS_FROM:monitoring-agent@example.com}
+    dry-run: ${MONITORING_NOTIFICATIONS_DRY_RUN:true}
+    max-subject-length: 150
+    max-body-length: 4000
+  # Default single target, fully driven by environment variables. Replace the whole list with
+  # the targets file (MONITORING_TARGETS_FILE) for several targets.
+  targets:
+    - name: ${TARGET_NAME:demo-app}
+      base-url: ${TARGET_BASE_URL:http://localhost:8089}
+      username: ${TARGET_USERNAME:}
+      password: ${TARGET_PASSWORD:}
+      check-paths:
+        - /actuator/health
+      allowed-paths:
+        - /actuator/health
+        - /actuator/info
+        - /actuator/metrics
+      expected-status: 200
+      max-latency: ${TARGET_MAX_LATENCY:PT2S}
+      expect-health-up: true
+      users-emails: ${TARGET_USERS_EMAILS:}
+      connect-timeout: PT2S
+      read-timeout: PT5S
+
+logging:
+  level:
+    root: INFO
+    ch.poc.agentmonitoring: INFO
+    # Never log Bedrock requests/responses (prompt, tool results, guardrail traces) in production.
+    org.springframework.ai.bedrock: WARN

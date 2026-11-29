@@ -1,0 +1,18 @@
+{
+  "priority": 100,
+  "request": {
+    "method": "ANY",
+    "urlPattern": ".*"
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": "Basic realm=\"demo-app\"",
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "status": 401,
+      "error": "Unauthorized"
+    }
+  }
+}
