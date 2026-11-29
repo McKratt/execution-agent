@@ -18,6 +18,7 @@ cp .env.example .env                 # dummy MCP_CLIENT_SECRET, git-ignored
 docker compose up -d --wait          # Keycloak + fake third party
 ./smoke.sh                           # needs curl and jq; exits 1 on any failed check
 docker compose --profile app up -d --build   # optional: the MCP server container too
+python3 -I app-smoke.py              # real MCP exchange against that container (stdlib only)
 docker compose down -v               # stop; -v is required after editing the realm file
 ```
 
@@ -49,6 +50,7 @@ module). Access tokens last 300 s.
 | `remediation-mcp-server` | confidential, secret `${MCP_CLIENT_SECRET}`, `standard.token.exchange.enabled=true`, no service account, no flow | exchanges the user's token for one with `aud == ["remediation-api"]` |
 | `remediation-api` | confidential, no flow | only exists so that its `client_id` is a valid `audience` value |
 | `other-app` | public, password grant on (**tests only**) | negative tests: its token has no `remediation-mcp-server` audience |
+| `rogue-app` | public, password grant on (**tests only**), audience mapper for `remediation-mcp-server` | negative tests: its token HAS the server audience but `azp=rogue-app`, outside `remediation.idp.authorized-parties` (`[frontend]`), so the server must answer 401 |
 
 Client roles of `remediation-mcp-server`: `viewer`, `operator` (what each may do is decided by the
 module's `RemediationPolicy`, not here). `fullScopeAllowed=false` on every client; the only role
@@ -91,7 +93,8 @@ Every route requires an `Authorization: Bearer <token of 20+ characters>` header
 | `docker compose config` | the compose file parses and interpolates | yes |
 | `shellcheck smoke.sh`, `bash -n` | script syntax and common bugs | yes |
 | `smoke.sh` against a **mock** HTTP server | the script's own mechanics (curl, jq, JWT decoding), not Keycloak | yes (34 checks passed, mock deleted) |
-| `smoke.sh` against Keycloak | realm import, claims, token exchange | **no (CI only)** |
+| `smoke.sh` against Keycloak | realm import, claims, token exchange | **no here; green in CI (job `keycloak-realm-smoke`, run 46261616816, reported by the coordinator)** |
+| `python3 -I app-smoke.py` (profile `app`) against the container | image starts, issuer pinning across host names, 401 + `resource_metadata`, protected-resource metadata, real MCP exchange (`get_service_status` DONE, viewer DENIED, other-app and rogue-app 401), no JWT or secret in any response | mechanics only, against a throwaway mock (21 checks); the real run is the CI job `mcp-server-app-smoke` |
 
 ## Not verified at runtime
 

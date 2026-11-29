@@ -6,7 +6,8 @@
 # What it checks (claims only, no signature check: the MCP server and its ITs validate signatures):
 #   1. alice (operator) and bob (viewer): password grant on "frontend" gives a token with
 #      aud contains remediation-mcp-server, the expected client roles, the pinned issuer, 300 s lifetime.
-#   2. token of "other-app" (negative case) has NO remediation-mcp-server audience.
+#   2. token of "other-app" (negative case) has NO remediation-mcp-server audience; token of
+#      "rogue-app" HAS it but azp=rogue-app (the MCP server must refuse it: see app-smoke.py).
 #   3. standard token exchange (RFC 8693) by the confidential client "remediation-mcp-server",
 #      WITHOUT any "scope" parameter: aud is exactly ["remediation-api"], same sub, azp is
 #      remediation-mcp-server, exp not after the subject token's exp.
@@ -176,6 +177,20 @@ if password_grant other-app alice alice "alice-other"; then
   expect "other-app token carries no ${MCP_CLIENT_ID} role" "((.resource_access // {}) | has(\"${MCP_CLIENT_ID}\")) | not" "${claims}"
 else
   ko "other-app: password grant"
+fi
+
+# ------------------------------------------------------------------------------------------------
+section "Negative case: token of 'rogue-app' (has the MCP server audience, wrong azp)"
+# This token is what makes the azp allowlist of the MCP server relevant: the audience alone would
+# let it in. The server must answer 401 (checked by app-smoke.py, profile "app").
+if password_grant rogue-app alice alice "alice-rogue"; then
+  claims="$(jwt_claims "$(<"${WORK}/alice-rogue.jwt")")"
+  info "rogue-app token claims: azp=$(jq -r '.azp // "?"' <<<"${claims}"), aud=$(jq -c '.aud // "absent"' <<<"${claims}")"
+  expect "rogue-app token has azp == rogue-app" '.azp == "rogue-app"' "${claims}"
+  expect "rogue-app token HAS the ${MCP_CLIENT_ID} audience" "[.aud // empty] | flatten | index(\"${MCP_CLIENT_ID}\") != null" "${claims}"
+  expect "rogue-app token carries no ${MCP_CLIENT_ID} role" "((.resource_access // {}) | has(\"${MCP_CLIENT_ID}\")) | not" "${claims}"
+else
+  ko "rogue-app: password grant"
 fi
 
 # ------------------------------------------------------------------------------------------------
