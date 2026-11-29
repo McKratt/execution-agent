@@ -99,3 +99,6 @@ services:
       # mutating call to the third party does not. Set REMEDIATION_DRY_RUN=false in .env to test it.
       REMEDIATION_DRY_RUN: ${REMEDIATION_DRY_RUN:-true}
       REMEDIATION_SERVICES: ${REMEDIATION_SERVICES:-shop-api,billing-api}
+      # MCP protocol of the server: MODERN = revision 2026-07-28 (default; no initialize, no session),
+      # STREAMABLE = fallback to the 2025-era Streamable HTTP. app-smoke.py only speaks MODERN.
+      REMEDIATION_MCP_PROTOCOL: ${REMEDIATION_MCP_PROTOCOL:-MODERN}

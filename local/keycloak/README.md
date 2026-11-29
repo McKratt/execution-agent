@@ -34,7 +34,7 @@ not be tested from the authoring sandbox, quay.io returned 403). Fallback, same 
 |---|---|
 | Keycloak (realm `remediation`) | http://localhost:8180/realms/remediation (admin console: user `admin`, password `KEYCLOAK_ADMIN_PASSWORD`, default `admin`) |
 | Fake third party (WireMock 3.13.2) | http://localhost:8090 (admin API `/__admin`) |
-| MCP server (profile `app`) | http://localhost:8081, endpoint `/mcp` |
+| MCP server (profile `app`) | http://localhost:8081, endpoint `/mcp`; protocol `REMEDIATION_MCP_PROTOCOL` = `MODERN` (default, MCP 2026-07-28) or `STREAMABLE` (fallback, 2025 era; `app-smoke.py` only speaks MODERN) |
 
 All ports are bound to 127.0.0.1. 8080 and 8089 belong to the monitoring agent and its demo.
 
@@ -94,7 +94,7 @@ Every route requires an `Authorization: Bearer <token of 20+ characters>` header
 | `shellcheck smoke.sh`, `bash -n` | script syntax and common bugs | yes |
 | `smoke.sh` against a **mock** HTTP server | the script's own mechanics (curl, jq, JWT decoding), not Keycloak | yes (34 checks passed, mock deleted) |
 | `smoke.sh` against Keycloak | realm import, claims, token exchange | **no here; green in CI (job `keycloak-realm-smoke`, run 46261616816, reported by the coordinator)** |
-| `python3 -I app-smoke.py` (profile `app`) against the container | image starts, issuer pinning across host names, 401 + `resource_metadata`, protected-resource metadata, real MCP exchange (`get_service_status` DONE, viewer DENIED, other-app and rogue-app 401), no JWT or secret in any response | mechanics only, against a throwaway mock (21 checks); the real run is the CI job `mcp-server-app-smoke` |
+| `python3 -I app-smoke.py` (profile `app`) against the container | image starts, issuer pinning across host names, 401 + `resource_metadata`, protected-resource metadata, MCP revision 2026-07-28 exchange (`server/discover` declares 2026-07-28, no `Mcp-Session-Id`, `get_service_status` DONE, viewer DENIED, other-app and rogue-app 401), no JWT or secret in any response | against the REAL jar (`java -jar`, MODERN) with a throwaway fake Keycloak (really signed RS256 tokens) and fake third party: 22 checks passed; the container and the real Keycloak are only exercised by the CI job `mcp-server-app-smoke` |
 
 ## Not verified at runtime
 
