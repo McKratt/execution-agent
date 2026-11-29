@@ -195,18 +195,24 @@ class RemediationFlowIT extends AbstractToolFlowIT {
             // Act
             var badName = client.call("restart_service", Map.of("service", hostile));
             var traversal = client.call("get_service_status", Map.of("service", "../admin"));
-            var missing = client.call("clear_service_cache", Map.of());
             var tooFew = client.call("scale_service", Map.of("service", "shop-api", "replicas", 0));
             var tooMany = client.call("scale_service", Map.of("service", "shop-api", "replicas", 11));
+            var missing = client.call("clear_service_cache", Map.of());
             var noReplicas = client.call("scale_service", Map.of("service", "shop-api"));
 
             // Assert
-            assertThat(java.util.List.of(badName, traversal, missing, tooFew, tooMany, noReplicas))
+            assertThat(java.util.List.of(badName, traversal, tooFew, tooMany))
                 .allSatisfy(reply -> {
                     assertThat(reply.error()).isFalse();
                     assertThat(reply.outcome()).isEqualTo("INVALID_INPUT");
                     assertThat(reply.text()).doesNotContain("IGNORE").doesNotContain("admin");
                 });
+            // A missing required argument is refused by the MCP SDK itself, from the JSON schema, before any code of
+            // ours runs: its text names the property, never a value (see the next test for a wrong type).
+            assertThat(java.util.List.of(missing, noReplicas)).allSatisfy(reply -> {
+                assertThat(reply.error()).isTrue();
+                assertThat(reply.text()).contains("input validation failed").contains("required property");
+            });
         }
         assertThat(targetRequests()).isEmpty();
     }
@@ -220,8 +226,9 @@ class RemediationFlowIT extends AbstractToolFlowIT {
             var reply = client.call("scale_service", Map.of("service", "shop-api", "replicas", hostile));
 
             // Assert
-            System.out.println("NON_NUMERIC_REPLICAS error=" + reply.error() + " text=" + reply.text());
-            assertThat(reply.text()).doesNotContain(hostile);
+            // The SDK validates the arguments against the JSON schema: its text says which property and which types.
+            assertThat(reply.error()).isTrue();
+            assertThat(reply.text()).contains("string found, integer expected").doesNotContain(hostile);
         }
     }
 

@@ -55,7 +55,6 @@ class SecurityConfiguration {
                 .protectedResourceMetadata(metadata -> metadata
                     .protectedResourceMetadataCustomizer(builder -> builder.authorizationServer(issuerUri)
                         .resourceName("Remediation MCP server")
-                        .bearerMethod("header")
                         .tlsClientCertificateBoundAccessTokens(false))));
         return http.build();
     }

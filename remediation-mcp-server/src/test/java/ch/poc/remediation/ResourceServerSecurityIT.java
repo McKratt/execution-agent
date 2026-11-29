@@ -210,6 +210,7 @@ class ResourceServerSecurityIT {
             .expectBody()
             .jsonPath("$.resource").isNotEmpty()
             .jsonPath("$.authorization_servers[0]").isEqualTo(idpBaseUrl + FakeServers.REALM_PATH)
+            .jsonPath("$.bearer_methods_supported.length()").isEqualTo(1)
             .jsonPath("$.bearer_methods_supported[0]").isEqualTo("header")
             .jsonPath("$.tls_client_certificate_bound_access_tokens").isEqualTo(false);
     }
