@@ -22,7 +22,10 @@ class RemediationRestAdapterConfiguration {
 
     @Bean
     RemediationTarget remediationTarget(RestClient.Builder builder, IdpProperties idp, TargetProperties target) {
-        var exchanger = new KeycloakTokenExchanger(idp, noRedirects(builder.clone(), idp.connectTimeout(), idp.readTimeout()));
+        var exchangeClient = KeycloakTokenExchanger
+            .prepare(noRedirects(builder.clone(), idp.connectTimeout(), idp.readTimeout()))
+            .build();
+        var exchanger = new KeycloakTokenExchanger(idp, exchangeClient);
         var targetClient = noRedirects(builder.clone(), target.connectTimeout(), target.readTimeout())
             .baseUrl(target.baseUrl())
             .build();

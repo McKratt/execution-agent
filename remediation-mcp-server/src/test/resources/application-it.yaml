@@ -14,3 +14,10 @@ remediation:
     client-secret: it-client-secret-0000-not-real
   target:
     read-timeout: PT3S
+
+logging:
+  level:
+    # The fake servers (WireMock) print every request they receive, headers and body included, which are the tokens
+    # under test. That is the fake's log, not the server's: it is silenced so that the output of the tests only shows
+    # what the server itself writes (the CI greps the test output for JWTs).
+    WireMock: "OFF"

@@ -166,6 +166,19 @@
     </dependencies>
 
     <build>
+        <!-- The realm of the real-Keycloak tests is THE realm of the local setup: one file, in local/keycloak/realm,
+             copied (not duplicated in git) to the test classpath under /keycloak/. No filtering: the
+             ${MCP_CLIENT_SECRET} placeholder is for Keycloak's own import-time substitution. -->
+        <testResources>
+            <testResource>
+                <directory>src/test/resources</directory>
+            </testResource>
+            <testResource>
+                <directory>../local/keycloak/realm</directory>
+                <targetPath>keycloak</targetPath>
+                <filtering>false</filtering>
+            </testResource>
+        </testResources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Boot's default logging plus one thing: the fake servers of the tests (WireMock) print every request they receive,
+     headers and body included, that is the tokens under test. That is the fake's log, not the server's, and the CI
+     greps the test output for JWTs. It is set here (not only in application-it.yaml) because Boot re-applies its
+     logging configuration each time a different application context starts in the same JVM. -->
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/base.xml"/>
+    <logger name="WireMock" level="OFF"/>
+</configuration>
