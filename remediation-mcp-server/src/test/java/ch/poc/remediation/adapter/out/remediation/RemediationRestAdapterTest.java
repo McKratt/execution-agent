@@ -9,6 +9,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import ch.poc.remediation.application.port.out.ExecutionMode;
+import ch.poc.remediation.application.port.out.FailureReason;
 import ch.poc.remediation.application.port.out.RemediationOutcome;
 import ch.poc.remediation.domain.Caller;
 import ch.poc.remediation.domain.RemediationAction;
@@ -44,6 +45,7 @@ class RemediationRestAdapterTest {
     private MockRestServiceServer idp;
     private RemediationRestAdapter adapter;
     private boolean exchangeFails;
+    private boolean idpFails;
 
     @BeforeEach
     void adapter_with_a_mocked_target_and_a_counted_exchange() {
@@ -58,6 +60,9 @@ class RemediationRestAdapterTest {
         idp.expect(org.springframework.test.web.client.ExpectedCount.manyTimes(), requestTo("http://idp.test/token"))
             .andRespond(request -> {
                 exchanges.incrementAndGet();
+                if (idpFails) {
+                    throw new java.io.IOException("connection reset: SECRET-DETAIL");
+                }
                 if (exchangeFails) {
                     return withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"error\":\"invalid_request\",\"error_description\":\"SECRET-DETAIL\"}")
@@ -90,8 +95,8 @@ class RemediationRestAdapterTest {
         var status = adapter.fetchStatus(ALICE, SHOP);
 
         // Assert
-        assertThat(outcome).isInstanceOf(RemediationOutcome.Unavailable.class);
-        assertThat(status).isInstanceOf(RemediationOutcome.Unavailable.class);
+        assertThat(outcome).isEqualTo(new RemediationOutcome.Unavailable(FailureReason.NO_SECURITY_CONTEXT));
+        assertThat(status).isEqualTo(new RemediationOutcome.Unavailable(FailureReason.NO_SECURITY_CONTEXT));
         assertThat(exchanges).hasValue(0);
         server.verify();
     }
@@ -105,7 +110,7 @@ class RemediationRestAdapterTest {
         var outcome = adapter.execute(ALICE, SHOP, new RemediationAction.Restart(), ExecutionMode.EXECUTE);
 
         // Assert
-        assertThat(outcome).isInstanceOf(RemediationOutcome.Unavailable.class);
+        assertThat(outcome).isEqualTo(new RemediationOutcome.Unavailable(FailureReason.NO_SECURITY_CONTEXT));
         assertThat(exchanges).hasValue(0);
         server.verify();
     }
@@ -119,7 +124,7 @@ class RemediationRestAdapterTest {
         var outcome = adapter.execute(ALICE, SHOP, new RemediationAction.Restart(), ExecutionMode.EXECUTE);
 
         // Assert
-        assertThat(outcome).isInstanceOf(RemediationOutcome.Unavailable.class);
+        assertThat(outcome).isEqualTo(new RemediationOutcome.Unavailable(FailureReason.SUBJECT_MISMATCH));
         assertThat(exchanges).hasValue(0);
         server.verify();
     }
@@ -134,7 +139,7 @@ class RemediationRestAdapterTest {
         var outcome = adapter.execute(ALICE, SHOP, new RemediationAction.Restart(), ExecutionMode.EXECUTE);
 
         // Assert
-        assertThat(outcome).isInstanceOf(RemediationOutcome.Unavailable.class);
+        assertThat(outcome).isEqualTo(new RemediationOutcome.Unavailable(FailureReason.TOKEN_EXCHANGE_REFUSED, 400));
         assertThat(exchanges).hasValue(1);
         server.verify();
     }
@@ -181,7 +186,7 @@ class RemediationRestAdapterTest {
         var outcome = adapter.execute(ALICE, SHOP, new RemediationAction.Restart(), ExecutionMode.EXECUTE);
 
         // Assert
-        assertThat(outcome).isInstanceOf(RemediationOutcome.Unavailable.class);
+        assertThat(outcome).isEqualTo(new RemediationOutcome.Unavailable(FailureReason.TARGET_STATUS, 302));
     }
 
     @Test
@@ -211,6 +216,51 @@ class RemediationRestAdapterTest {
             .andRespond(withSuccess("{\"state\":\"RUNNING\",\"replicas\":-4}", MediaType.APPLICATION_JSON));
 
         // Act + Assert
-        assertThat(adapter.fetchStatus(ALICE, SHOP)).isInstanceOf(RemediationOutcome.Unavailable.class);
+        assertThat(adapter.fetchStatus(ALICE, SHOP)).isEqualTo(new RemediationOutcome.Unavailable(FailureReason.TARGET_INVALID_RESPONSE));
+    }
+
+    @Test
+    void should_report_the_status_of_the_target_without_its_body_when_the_target_answers_500() {
+        // Arrange
+        authenticateAs("alice");
+        server.expect(requestTo("http://target.test/services/shop-api/restart"))
+            .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR).body("SECRET-INTERNAL-DETAIL"));
+
+        // Act
+        var outcome = adapter.execute(ALICE, SHOP, new RemediationAction.Restart(), ExecutionMode.EXECUTE);
+
+        // Assert
+        assertThat(outcome).isEqualTo(new RemediationOutcome.Unavailable(FailureReason.TARGET_STATUS, 500));
+        assertThat(outcome.toString()).doesNotContain("SECRET");
+    }
+
+    @Test
+    void should_report_an_io_failure_when_the_connection_to_the_target_breaks() {
+        // Arrange
+        authenticateAs("alice");
+        server.expect(requestTo("http://target.test/services/shop-api/restart"))
+            .andRespond(request -> {
+                throw new java.io.IOException("Received RST_STREAM: Protocol error");
+            });
+
+        // Act
+        var outcome = adapter.execute(ALICE, SHOP, new RemediationAction.Restart(), ExecutionMode.EXECUTE);
+
+        // Assert
+        assertThat(outcome).isEqualTo(new RemediationOutcome.Unavailable(FailureReason.TARGET_IO));
+    }
+
+    @Test
+    void should_report_an_io_failure_of_the_exchange_when_the_identity_provider_cannot_be_reached() {
+        // Arrange
+        authenticateAs("alice");
+        idpFails = true;
+
+        // Act
+        var outcome = adapter.execute(ALICE, SHOP, new RemediationAction.Restart(), ExecutionMode.EXECUTE);
+
+        // Assert
+        assertThat(outcome).isEqualTo(new RemediationOutcome.Unavailable(FailureReason.TOKEN_EXCHANGE_IO));
+        server.verify();
     }
 }

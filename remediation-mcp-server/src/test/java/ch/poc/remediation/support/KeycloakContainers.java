@@ -22,9 +22,15 @@ public final class KeycloakContainers {
     private KeycloakContainers() {
     }
 
+    /** The image of the system property {@code keycloak.image}; blank (an unset CI variable) means the default. */
+    static String image() {
+        var configured = System.getProperty("keycloak.image");
+        return configured == null || configured.isBlank() ? DEFAULT_IMAGE : configured.strip();
+    }
+
     public static synchronized KeycloakContainer shared() {
         if (shared == null) {
-            var container = new KeycloakContainer(System.getProperty("keycloak.image", DEFAULT_IMAGE))
+            var container = new KeycloakContainer(image())
                 .withRealmImportFile("/keycloak/remediation-realm.json")
                 .withEnv("MCP_CLIENT_SECRET", CLIENT_SECRET);
             container.start();

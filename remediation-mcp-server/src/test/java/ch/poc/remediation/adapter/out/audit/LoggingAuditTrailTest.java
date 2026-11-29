@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import ch.poc.remediation.application.port.in.Outcome;
 import ch.poc.remediation.application.port.out.AuditEvent;
+import ch.poc.remediation.application.port.out.FailureReason;
 import ch.poc.remediation.domain.ActionKind;
 import ch.poc.remediation.domain.Caller;
 import ch.poc.remediation.domain.Role;
@@ -47,7 +48,23 @@ class LoggingAuditTrailTest {
         // Assert
         assertThat(appender.list).singleElement().satisfies(line -> assertThat(line.getFormattedMessage())
             .isEqualTo("audit at=2026-11-29T10:00:00Z sub=alice azp=frontend jti=jti-1 action=SCALE "
-                    + "service=shop-api replicas=4 decision=DRY_RUN downstream=DRY_RUN"));
+                    + "service=shop-api replicas=4 decision=DRY_RUN downstream=DRY_RUN reason=- httpStatus=-"));
+    }
+
+    @Test
+    void should_write_the_closed_reason_and_the_http_status_when_the_target_was_unavailable() {
+        // Arrange
+        var caller = new Caller("alice", Set.of(Role.OPERATOR), "frontend", "jti-1");
+        var event = new AuditEvent(Instant.parse("2026-11-29T10:00:00Z"), caller, ActionKind.RESTART,
+                new ServiceName("shop-api"), null, Outcome.UPSTREAM_UNAVAILABLE, AuditEvent.Downstream.UNAVAILABLE,
+                FailureReason.TOKEN_EXCHANGE_REFUSED, 403);
+
+        // Act
+        new LoggingAuditTrail().record(event);
+
+        // Assert
+        assertThat(appender.list.getFirst().getFormattedMessage())
+            .endsWith("decision=UPSTREAM_UNAVAILABLE downstream=UNAVAILABLE reason=TOKEN_EXCHANGE_REFUSED httpStatus=403");
     }
 
     @Test

@@ -85,6 +85,23 @@ class RemediationLiveIT extends AbstractToolFlowIT {
     }
 
     @Test
+    void should_not_send_the_token_to_another_host_when_the_target_redirects_there() {
+        // Arrange: the redirect points to ANOTHER host (the fake identity provider's server, another port)
+        idp.stubFor(post(urlEqualTo("/stolen")).willReturn(aResponse().withStatus(202)));
+        target.stubFor(post(urlEqualTo("/services/shop-api/restart")).willReturn(aResponse().withStatus(307)
+            .withHeader("Location", idpBaseUrl + "/stolen")));
+        try (var client = connect(operatorToken())) {
+            // Act
+            var reply = client.call("restart_service", Map.of("service", "shop-api"));
+
+            // Assert
+            assertThat(reply.outcome()).isEqualTo("UPSTREAM_UNAVAILABLE");
+        }
+        idp.verify(0, anyRequestedFor(urlEqualTo("/stolen")));
+        target.verify(1, anyRequestedFor(anyUrl()));
+    }
+
+    @Test
     void should_answer_upstream_unavailable_without_detail_when_the_target_fails_or_is_too_slow() {
         // Arrange
         target.stubFor(post(urlEqualTo("/services/shop-api/restart")).willReturn(aResponse().withStatus(503)

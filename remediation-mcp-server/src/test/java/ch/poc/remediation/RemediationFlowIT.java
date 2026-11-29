@@ -275,6 +275,7 @@ class RemediationFlowIT extends AbstractToolFlowIT {
         var viewer = viewerToken();
         var current = new java.util.concurrent.atomic.AtomicReference<>(operator);
         try (var client = ch.poc.remediation.support.McpTestClient.connect(port, current::get)) {
+            assertThat(client.initializeRequests()).isEqualTo(1);
             // Act + Assert
             assertThat(client.call("restart_service", Map.of("service", "shop-api")).outcome()).isEqualTo("DRY_RUN");
             current.set(viewer);
@@ -282,6 +283,8 @@ class RemediationFlowIT extends AbstractToolFlowIT {
             current.set(operator);
             assertThat(client.call("clear_service_cache", Map.of("service", "billing-api")).outcome())
                 .isEqualTo("DRY_RUN");
+            // the same MCP session served the three calls: the client initialized once and never reconnected
+            assertThat(client.initializeRequests()).as("initialize requests of the one session").isEqualTo(1);
         }
     }
 

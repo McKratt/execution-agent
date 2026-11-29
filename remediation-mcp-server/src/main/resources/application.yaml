@@ -17,9 +17,11 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          # The issuer is checked against the "iss" claim (strict equality). The keys come from jwk-set-uri when it
-          # is set (it can be an internal URL while the issuer is the public one), else from OIDC discovery.
-          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://127.0.0.1:8180/realms/remediation}
+          # The issuer is checked against the "iss" claim (strict equality). The default is the one of the local
+          # compose, whose KC_HOSTNAME is http://localhost:8180: with 127.0.0.1 every token would be refused.
+          # The keys come from jwk-set-uri when it is set (it can be an internal URL while the issuer is the
+          # public one), else from OIDC discovery.
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8180/realms/remediation}
           jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:}
           # The token must have been issued for this server ("aud" contains it).
           audiences:
@@ -37,6 +39,18 @@ spring:
           mcp-endpoint: /mcp
         # Do not publish the ToolCallback beans of the application as MCP tools (there is none; kept off on purpose).
         tool-callback-converter: false
+
+# Loggers that would print a token if they were set to DEBUG or TRACE: pinned at INFO on purpose, and the tests
+# prove what happens otherwise (NoTokenLeakIT). Never lower them in production.
+#  - io.modelcontextprotocol: prints every received JSON-RPC message, arguments included, at DEBUG;
+#  - org.springframework.ai.mcp: same family;
+#  - org.springframework.web.client: prints request bodies at DEBUG (the form of a token exchange, if it were sent
+#    as a form map; the exchange of this server is streamed, but a future change must not rely on that).
+logging:
+  level:
+    io.modelcontextprotocol: INFO
+    org.springframework.ai.mcp: INFO
+    org.springframework.web.client: INFO
 
 management:
   endpoints:

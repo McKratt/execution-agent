@@ -33,6 +33,9 @@ import org.springframework.test.context.TestPropertySource;
         "logging.level.remediation.audit=INFO"})
 class NoTokenLeakIT extends AbstractToolFlowIT {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    org.springframework.test.web.servlet.client.RestTestClient restClient;
+
     private static final Pattern A_JWT = Pattern.compile("eyJ[A-Za-z0-9_-]{10,}\\.");
 
     @Test
@@ -50,8 +53,25 @@ class NoTokenLeakIT extends AbstractToolFlowIT {
                 .withBody("{\"error\":\"invalid_request\",\"error_description\":\"subject_token " + operator + "\"}")));
             operatorClient.call("clear_service_cache", Map.of("service", "shop-api"));
         }
-        // and a refused request (bad token), which Spring Security logs at DEBUG
-        var refused = tokens.hs256(tokens.validClaims("mallory", "operator").build());
+        // and REFUSED tokens, really sent: Spring Security logs the failed authentication at DEBUG
+        var now = java.time.Instant.now();
+        var refused = java.util.List.of(
+                tokens.hs256(tokens.validClaims("mallory", "operator").build()),
+                tokens.unsecured(tokens.validClaims("mallory", "operator").build()),
+                tokens.with("mallory", "operator", c -> c.expirationTime(java.util.Date.from(now.minusSeconds(3600)))),
+                tokens.with("mallory", "operator", c -> c.audience(java.util.List.of("remediation-api"))),
+                tokens.signedByAnotherKey(tokens.validClaims("mallory", "operator").build()));
+        for (var token : refused) {
+            restClient.post()
+                .uri("/mcp")
+                .header("Authorization", "Bearer " + token)
+                .header("Accept", "application/json, text/event-stream")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .body("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+                .exchange()
+                .expectStatus()
+                .isUnauthorized();
+        }
 
         // Assert: DEBUG output is really there (the check is not trivially green) ...
         var text = output.getAll();
@@ -60,9 +80,11 @@ class NoTokenLeakIT extends AbstractToolFlowIT {
         // ... and holds none of the secrets
         assertThat(text).doesNotContain(operator)
             .doesNotContain(viewer)
-            .doesNotContain(refused)
             .doesNotContain(downstreamToken)
             .doesNotContain("it-client-secret-0000-not-real");
+        assertThat(refused).allSatisfy(token -> assertThat(text).doesNotContain(token));
+        // the refusals went through the authentication filter (the DEBUG path that could print the token)
+        assertThat(text).contains("Failed to authenticate since the JWT was invalid");
         assertThat(A_JWT.matcher(text).find()).as("no JWT-looking string in the output").isFalse();
         // the base64 of "client:secret" (Basic header) is not there either
         assertThat(text).doesNotContain(java.util.Base64.getEncoder()
@@ -84,5 +106,33 @@ class NoTokenLeakIT extends AbstractToolFlowIT {
         assertThat(line).isPresent();
         assertThat(line.get()).contains("azp=frontend", "action=RESTART", "service=-", "decision=DENIED",
                 "downstream=NOT_CALLED", "jti=").doesNotContain(token);
+    }
+
+    /**
+     * Known limit, observed here: a host that wrongly puts a JWT in a tool argument, WITH a valid Authorization header,
+     * gets it into the server's log when the MCP SDK logs at DEBUG ({@code io.modelcontextprotocol.spec.McpSchema}
+     * prints each received JSON-RPC message). Nothing else prints it. That is why application.yaml pins these loggers
+     * at INFO and the README forbids DEBUG in production; see {@link NoTokenLeakAtDefaultLevelsIT} for the default.
+     */
+    @Test
+    void should_show_that_only_the_mcp_sdk_prints_a_jwt_given_as_an_argument_when_it_logs_at_debug(
+            CapturedOutput output) {
+        // Arrange: the header is valid, so the request passes the security and reaches the MCP layer. The smuggled
+        // value is a canary that does not look like a JWT: this test makes the SDK print it on purpose, and the CI
+        // refuses any JWT-looking string in the test output.
+        var smuggled = "CANARY-SMUGGLED-TOKEN-0123456789abcdef";
+        try (var client = connect(operatorToken())) {
+            // Act
+            var reply = client.call("restart_service", Map.of("service", smuggled));
+            assertThat(reply.outcome()).isEqualTo("INVALID_INPUT");
+        }
+
+        // Assert: the lines that hold the smuggled token, written by threads of the SERVER (not the test's client)
+        var serverLoggers = output.getAll().lines()
+            .filter(line -> line.contains(smuggled) && line.contains("-exec-"))
+            .map(line -> line.split("\\s+", 8)[6])
+            .distinct()
+            .toList();
+        assertThat(serverLoggers).containsExactly("io.modelcontextprotocol.spec.McpSchema");
     }
 }

@@ -11,6 +11,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ch.poc.remediation.support.FailureSummary;
 import ch.poc.remediation.support.KeycloakAvailability;
 import ch.poc.remediation.support.KeycloakClient;
 import ch.poc.remediation.support.KeycloakContainers;
@@ -24,6 +25,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
@@ -45,7 +48,7 @@ import dasniko.testcontainers.keycloak.KeycloakContainer;
  * fake third party with the exchanged token. Dry-run is off so that a change is a real POST.
  * Needs Docker: skipped without it, FAILS with {@code -Drequire.docker=true}.
  */
-@ExtendWith(KeycloakAvailability.class)
+@ExtendWith({KeycloakAvailability.class, OutputCaptureExtension.class})
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureRestTestClient
 @Import(RemediationWithKeycloakIT.KeycloakConfiguration.class)
@@ -111,7 +114,7 @@ class RemediationWithKeycloakIT {
     }
 
     @Test
-    void should_restart_with_a_token_of_the_target_audience_only_when_alice_is_an_operator() throws Exception {
+    void should_restart_with_a_token_of_the_target_audience_only_when_alice_is_an_operator(CapturedOutput output) throws Exception {
         // Arrange
         var alice = keycloak.login("frontend", "alice", "alice");
         var aliceClaims = KeycloakClient.claims(alice);
@@ -121,7 +124,7 @@ class RemediationWithKeycloakIT {
             var reply = mcp.call("restart_service", Map.of("service", "shop-api"));
 
             // Assert
-            assertThat(reply.outcome()).isEqualTo("DONE");
+            assertThat(reply.outcome()).as(() -> FailureSummary.of(reply, output, target)).isEqualTo("DONE");
         }
         var requests = target.findAll(anyRequestedFor(anyUrl()));
         assertThat(requests).hasSize(1);
@@ -141,7 +144,7 @@ class RemediationWithKeycloakIT {
     }
 
     @Test
-    void should_scale_and_read_the_status_when_alice_is_an_operator() {
+    void should_scale_and_read_the_status_when_alice_is_an_operator(CapturedOutput output) {
         // Arrange
         var alice = keycloak.login("frontend", "alice", "alice");
 
@@ -151,8 +154,8 @@ class RemediationWithKeycloakIT {
             var status = mcp.call("get_service_status", Map.of("service", "billing-api"));
 
             // Assert
-            assertThat(scale.outcome()).isEqualTo("DONE");
-            assertThat(status.outcome()).isEqualTo("DONE");
+            assertThat(scale.outcome()).as(() -> FailureSummary.of(scale, output, target)).isEqualTo("DONE");
+            assertThat(status.outcome()).as(() -> FailureSummary.of(status, output, target)).isEqualTo("DONE");
             assertThat(status.state()).isEqualTo("RUNNING");
             assertThat(status.replicas()).isEqualTo(2);
         }
@@ -161,7 +164,7 @@ class RemediationWithKeycloakIT {
     }
 
     @Test
-    void should_deny_and_never_call_the_third_party_when_bob_is_a_viewer() {
+    void should_deny_and_never_call_the_third_party_when_bob_is_a_viewer(CapturedOutput output) {
         // Arrange
         var bob = keycloak.login("frontend", "bob", "bob");
 
@@ -171,14 +174,14 @@ class RemediationWithKeycloakIT {
             var scale = mcp.call("scale_service", Map.of("service", "shop-api", "replicas", 2));
 
             // Assert
-            assertThat(restart.outcome()).isEqualTo("DENIED");
-            assertThat(scale.outcome()).isEqualTo("DENIED");
+            assertThat(restart.outcome()).as(() -> FailureSummary.of(restart, output, target)).isEqualTo("DENIED");
+            assertThat(scale.outcome()).as(() -> FailureSummary.of(scale, output, target)).isEqualTo("DENIED");
         }
         target.verify(0, anyRequestedFor(anyUrl()));
     }
 
     @Test
-    void should_let_bob_read_the_status_when_bob_is_a_viewer() {
+    void should_let_bob_read_the_status_when_bob_is_a_viewer(CapturedOutput output) {
         // Arrange
         var bob = keycloak.login("frontend", "bob", "bob");
 
@@ -187,7 +190,7 @@ class RemediationWithKeycloakIT {
             var status = mcp.call("get_service_status", Map.of("service", "shop-api"));
 
             // Assert
-            assertThat(status.outcome()).isEqualTo("DONE");
+            assertThat(status.outcome()).as(() -> FailureSummary.of(status, output, target)).isEqualTo("DONE");
         }
         assertThat(target.findAll(anyRequestedFor(anyUrl()))).hasSize(1);
     }
@@ -228,5 +231,30 @@ class RemediationWithKeycloakIT {
             .exchange()
             .expectStatus()
             .isUnauthorized();
+    }
+
+    @Test
+    void should_answer_401_when_the_token_has_the_server_audience_but_comes_from_a_client_that_is_not_authorized()
+            throws Exception {
+        // Arrange: rogue-app's token DOES have remediation-mcp-server in its audience (audience mapper of the realm),
+        // but its authorized party is rogue-app, which is not in remediation.idp.authorized-parties
+        var rogue = keycloak.login("rogue-app", "alice", "alice");
+        var claims = KeycloakClient.claims(rogue);
+        assertThat(claims.getAudience()).as("the audience check alone would accept this token")
+            .contains("remediation-mcp-server");
+        assertThat(claims.getStringClaim("azp")).isEqualTo("rogue-app");
+
+        // Act + Assert
+        client.post()
+            .uri("/mcp")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + rogue)
+            .header(HttpHeaders.ACCEPT, "application/json, text/event-stream")
+            .contentType(MediaType.APPLICATION_JSON)
+            .body("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+            .exchange()
+            .expectStatus()
+            .isUnauthorized();
+        assertThatThrownBy(() -> McpTestClient.connect(port, rogue)).isInstanceOf(RuntimeException.class);
+        target.verify(0, anyRequestedFor(anyUrl()));
     }
 }

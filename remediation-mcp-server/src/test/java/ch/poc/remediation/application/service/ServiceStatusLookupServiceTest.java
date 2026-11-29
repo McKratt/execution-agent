@@ -8,6 +8,7 @@ import ch.poc.remediation.application.port.in.Outcome;
 import ch.poc.remediation.application.port.in.StatusQuery;
 import ch.poc.remediation.application.port.out.AuditEvent;
 import ch.poc.remediation.application.port.out.AuditTrail;
+import ch.poc.remediation.application.port.out.FailureReason;
 import ch.poc.remediation.application.port.out.RemediationOutcome;
 import ch.poc.remediation.application.port.out.RemediationTarget;
 import ch.poc.remediation.domain.ActionKind;
@@ -89,7 +90,7 @@ class ServiceStatusLookupServiceTest {
     @Test
     void should_answer_upstream_unavailable_when_the_target_fails() {
         // Arrange
-        given(target.fetchStatus(VIEWER, SHOP)).willReturn(new RemediationOutcome.Unavailable());
+        given(target.fetchStatus(VIEWER, SHOP)).willReturn(new RemediationOutcome.Unavailable(FailureReason.TARGET_STATUS, 503));
 
         // Act
         var result = service(20).statusOf(new StatusQuery(VIEWER, "shop-api"));
@@ -97,6 +98,10 @@ class ServiceStatusLookupServiceTest {
         // Assert
         assertThat(result.outcome()).isEqualTo(Outcome.UPSTREAM_UNAVAILABLE);
         assertThat(result.state()).isNull();
+        var captor = ArgumentCaptor.forClass(AuditEvent.class);
+        then(auditTrail).should().record(captor.capture());
+        assertThat(captor.getValue().failure()).isEqualTo(FailureReason.TARGET_STATUS);
+        assertThat(captor.getValue().downstreamStatus()).isEqualTo(503);
     }
 
     @Test

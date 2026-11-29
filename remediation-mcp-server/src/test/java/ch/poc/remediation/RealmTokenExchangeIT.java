@@ -73,7 +73,7 @@ class RealmTokenExchangeIT {
                 KeycloakContainers.CLIENT_SECRET);
 
         // Assert
-        assertThat(answer.status().value()).isEqualTo(200);
+        assertThat(answer.status().value()).as(() -> describe(answer)).isEqualTo(200);
         var exchanged = answer.accessToken();
         var claims = KeycloakClient.claims(exchanged);
         assertThat(exchanged).isNotEqualTo(subject);
@@ -96,7 +96,7 @@ class RealmTokenExchangeIT {
                 KeycloakContainers.CLIENT_SECRET);
 
         // Assert
-        assertThat(answer.status().value()).isEqualTo(200);
+        assertThat(answer.status().value()).as(() -> describe(answer)).isEqualTo(200);
         assertThat(KeycloakClient.claims(answer.accessToken()).getSubject())
             .isEqualTo(KeycloakClient.claims(subject).getSubject());
     }
@@ -111,7 +111,7 @@ class RealmTokenExchangeIT {
                 KeycloakContainers.CLIENT_SECRET);
 
         // Assert
-        assertThat(answer.status().is4xxClientError()).isTrue();
+        assertThat(answer.status().is4xxClientError()).as(() -> describe(answer)).isTrue();
     }
 
     @Test
@@ -123,7 +123,7 @@ class RealmTokenExchangeIT {
         var answer = keycloak.exchange(subject, ACCESS_TOKEN, "remediation-api", SERVER, "not-the-secret");
 
         // Assert
-        assertThat(answer.status().value()).isEqualTo(401);
+        assertThat(answer.status().value()).as(() -> describe(answer)).isEqualTo(401);
     }
 
     @Test
@@ -137,7 +137,7 @@ class RealmTokenExchangeIT {
 
         // Assert
         assertThat(KeycloakClient.claims(other).getAudience()).doesNotContain(SERVER);
-        assertThat(answer.status().is4xxClientError()).isTrue();
+        assertThat(answer.status().is4xxClientError()).as(() -> describe(answer)).isTrue();
     }
 
     @Test
@@ -150,7 +150,23 @@ class RealmTokenExchangeIT {
                 KeycloakContainers.CLIENT_SECRET);
 
         // Assert
-        assertThat(answer.status().is4xxClientError()).isTrue();
+        assertThat(answer.status().is4xxClientError()).as(() -> describe(answer)).isTrue();
+    }
+
+    /** Status and the OAuth2 error fields of an answer (no token): enough to read a failure in a CI log. */
+    private static String describe(KeycloakClient.Answer answer) {
+        return "status=" + answer.status().value() + " error=" + answer.body().get("error") + " error_description="
+                + answer.body().get("error_description");
+    }
+
+    @Test
+    void should_give_rogue_app_a_token_with_the_server_audience_but_another_authorized_party() throws Exception {
+        // Act
+        var claims = KeycloakClient.claims(keycloak.login("rogue-app", "alice", "alice"));
+
+        // Assert: this is the token that only the authorized-party check of the server stops
+        assertThat(claims.getAudience()).contains(SERVER);
+        assertThat(claims.getStringClaim("azp")).isEqualTo("rogue-app");
     }
 
     @SuppressWarnings("unchecked")
