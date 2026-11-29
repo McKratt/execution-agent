@@ -134,7 +134,7 @@
     {
       "clientId": "rogue-app",
       "name": "Rogue application (negative tests, wrong authorized party)",
-      "description": "POC / tests only: public client WITH an audience mapper for remediation-mcp-server, so its token has aud containing the MCP server but azp=rogue-app. The MCP server must refuse it because azp is not in remediation.idp.authorized-parties. No role scope, no role scope mapping.",
+      "description": "POC / tests only: public client WITH the MCP server audience but azp=rogue-app. The server must refuse it (azp not in authorized-parties). No role scope mapping.",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": true,
