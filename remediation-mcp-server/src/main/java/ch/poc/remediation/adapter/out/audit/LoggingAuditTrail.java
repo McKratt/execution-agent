@@ -22,10 +22,12 @@ final class LoggingAuditTrail implements AuditTrail {
     public void record(AuditEvent event) {
         try {
             var caller = event.caller();
-            audit.info("audit at={} sub={} azp={} jti={} action={} service={} replicas={} decision={} downstream={}",
+            audit.info("audit at={} sub={} azp={} jti={} action={} service={} replicas={} decision={} downstream={} reason={} httpStatus={}",
                     event.at(), clean(caller.subject()), clean(caller.authorizedParty()), clean(caller.tokenId()),
                     event.action(), event.service() == null ? "-" : event.service().value(),
-                    event.replicas() == null ? "-" : event.replicas(), event.decision(), event.downstream());
+                    event.replicas() == null ? "-" : event.replicas(), event.decision(), event.downstream(),
+                    event.failure() == null ? "-" : event.failure(),
+                    event.downstreamStatus() == null ? "-" : event.downstreamStatus());
         }
         catch (RuntimeException failure) {
             own.error("Audit line could not be written ({})", failure.getClass().getSimpleName());

@@ -7,6 +7,7 @@ import ch.poc.remediation.application.port.in.StatusQuery;
 import ch.poc.remediation.application.port.out.AuditEvent;
 import ch.poc.remediation.application.port.out.AuditEvent.Downstream;
 import ch.poc.remediation.application.port.out.AuditTrail;
+import ch.poc.remediation.application.port.out.FailureReason;
 import ch.poc.remediation.application.port.out.RemediationOutcome;
 import ch.poc.remediation.application.port.out.RemediationTarget;
 import ch.poc.remediation.domain.ActionKind;
@@ -53,17 +54,28 @@ public class ServiceStatusLookupService implements ServiceStatusLookup {
                 audit(caller, service, Outcome.DONE, Downstream.STATUS_READ);
                 yield new RemediationResult(Outcome.DONE, read.status().state(), read.status().replicas());
             }
+            case RemediationOutcome.Unavailable unavailable -> {
+                audit(caller, service, Outcome.UPSTREAM_UNAVAILABLE, Downstream.UNAVAILABLE, unavailable);
+                yield RemediationResult.of(Outcome.UPSTREAM_UNAVAILABLE);
+            }
             default -> {
-                audit(caller, service, Outcome.UPSTREAM_UNAVAILABLE, Downstream.UNAVAILABLE);
+                audit(caller, service, Outcome.UPSTREAM_UNAVAILABLE, Downstream.UNAVAILABLE,
+                        new RemediationOutcome.Unavailable(FailureReason.UNEXPECTED));
                 yield RemediationResult.of(Outcome.UPSTREAM_UNAVAILABLE);
             }
         };
     }
 
     private void audit(Caller caller, @Nullable ServiceName service, Outcome decision, Downstream downstream) {
+        audit(caller, service, decision, downstream, null);
+    }
+
+    private void audit(Caller caller, @Nullable ServiceName service, Outcome decision, Downstream downstream,
+            RemediationOutcome.@Nullable Unavailable unavailable) {
         try {
             auditTrail.record(new AuditEvent(clock.instant(), caller, ActionKind.STATUS, service, null, decision,
-                    downstream));
+                    downstream, unavailable == null ? null : unavailable.reason(),
+                    unavailable == null ? null : unavailable.httpStatus()));
         } catch (RuntimeException failure) {
             log.error("Audit trail failed ({})", failure.getClass().getSimpleName());
         }

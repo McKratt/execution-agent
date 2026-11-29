@@ -2,6 +2,7 @@ package ch.poc.remediation.application.port.out;
 
 import ch.poc.remediation.domain.ServiceStatus;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What the target service adapter reports. Closed set: no exception, no text from the target.
@@ -23,7 +24,17 @@ public sealed interface RemediationOutcome {
     record DryRunCompleted() implements RemediationOutcome {
     }
 
-    /** The target could not be reached for any reason (identity, token exchange, network, answer). */
-    record Unavailable() implements RemediationOutcome {
+    /**
+     * The target could not be used. The reason and the HTTP status (when there is one) are for the audit trail; they
+     * are not given to the model.
+     */
+    record Unavailable(FailureReason reason, @Nullable Integer httpStatus) implements RemediationOutcome {
+        public Unavailable {
+            Objects.requireNonNull(reason, "reason must not be null");
+        }
+
+        public Unavailable(FailureReason reason) {
+            this(reason, null);
+        }
     }
 }

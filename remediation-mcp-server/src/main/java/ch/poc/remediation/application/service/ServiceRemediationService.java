@@ -7,6 +7,7 @@ import ch.poc.remediation.application.port.in.ServiceRemediation;
 import ch.poc.remediation.application.port.out.AuditEvent;
 import ch.poc.remediation.application.port.out.AuditEvent.Downstream;
 import ch.poc.remediation.application.port.out.AuditTrail;
+import ch.poc.remediation.application.port.out.FailureReason;
 import ch.poc.remediation.application.port.out.ExecutionMode;
 import ch.poc.remediation.application.port.out.RemediationOutcome;
 import ch.poc.remediation.application.port.out.RemediationTarget;
@@ -70,8 +71,14 @@ public class ServiceRemediationService implements ServiceRemediation {
                 audit(caller, action, service, replicas, Outcome.DRY_RUN, Downstream.DRY_RUN);
                 yield new RemediationResult(Outcome.DRY_RUN, null, replicas);
             }
+            case RemediationOutcome.Unavailable unavailable -> {
+                audit(caller, action, service, replicas, Outcome.UPSTREAM_UNAVAILABLE, Downstream.UNAVAILABLE,
+                        unavailable);
+                yield RemediationResult.of(Outcome.UPSTREAM_UNAVAILABLE);
+            }
             default -> {
-                audit(caller, action, service, replicas, Outcome.UPSTREAM_UNAVAILABLE, Downstream.UNAVAILABLE);
+                audit(caller, action, service, replicas, Outcome.UPSTREAM_UNAVAILABLE, Downstream.UNAVAILABLE,
+                        new RemediationOutcome.Unavailable(FailureReason.UNEXPECTED));
                 yield RemediationResult.of(Outcome.UPSTREAM_UNAVAILABLE);
             }
         };
@@ -87,9 +94,16 @@ public class ServiceRemediationService implements ServiceRemediation {
 
     private void audit(Caller caller, RemediationAction action, @Nullable ServiceName service,
             @Nullable Integer replicas, Outcome decision, Downstream downstream) {
+        audit(caller, action, service, replicas, decision, downstream, null);
+    }
+
+    private void audit(Caller caller, RemediationAction action, @Nullable ServiceName service,
+            @Nullable Integer replicas, Outcome decision, Downstream downstream,
+            RemediationOutcome.@Nullable Unavailable unavailable) {
         try {
             auditTrail.record(new AuditEvent(clock.instant(), caller, action.kind(), service, replicas, decision,
-                    downstream));
+                    downstream, unavailable == null ? null : unavailable.reason(),
+                    unavailable == null ? null : unavailable.httpStatus()));
         } catch (RuntimeException failure) {
             log.error("Audit trail failed ({})", failure.getClass().getSimpleName());
         }
