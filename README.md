@@ -8,11 +8,10 @@ allowlisted paths) and one warns the end users by e-mail. Each investigation end
 report in the logs and in the metrics.
 
 > **Status: proof of concept.** The code was written against the APIs listed in
-> [`docs/API-NOTES.md`](docs/API-NOTES.md). It was **never built with Maven nor run** where it was
-> written: Maven Central could not be reached there and only JDK 21 was installed. All main and
-> test sources pass a combined `javac --release 21` against hand-written API stubs (see
-> [`docs/REVIEW.md`](docs/REVIEW.md)). Run `./mvnw verify` first and expect small fixes; the
-> [first run checklist](docs/REVIEW.md#first-run-checklist) says what to look at. See
+> [`docs/API-NOTES.md`](docs/API-NOTES.md). It was written where Maven Central could not be reached,
+> then built by GitHub Actions: the first CI run (2026-11-29) passed `./mvnw -B verify` on Temurin
+> 25 (24 integration tests, 0 failures) and built the Docker image. **Nothing has been run against
+> real AWS Bedrock, a real guardrail, a real SMTP relay or a Kubernetes cluster yet.** See
 > [Known limitations](#known-limitations).
 
 Stack: Java 25, Spring Boot 4.2.0, Spring AI 2.1.0 (Bedrock Converse), AWS SDK for Java v2
@@ -510,13 +509,10 @@ NetworkPolicy, using the `prometheus.io/*` annotations or a `ServiceMonitor`.
 
 ## Known limitations
 
-- **Never built with Maven nor run.** Maven Central was unreachable and only JDK 21 was installed
-  in the authoring environment. The APIs were checked against the source code of the exact
-  releases (`docs/API-NOTES.md`), and all main and test sources pass a combined
-  `javac --release 21` against hand-written stubs (`docs/REVIEW.md`), but no test has run.
-  Dependency resolution, GreenMail under JUnit Jupiter 6, WireMock with Boot 4.2's Jetty, the
-  Spring context start-up and the Mockito agent still need a real build. The manifests and the
-  Dockerfile were not applied or built either.
+- **Only built and tested in CI.** The first GitHub Actions run passed the build, the tests (all
+  Bedrock, SMTP and target calls are mocked) and the Docker image build. The manifests in `k8s/`
+  were never applied to a cluster, and the application was never started against real AWS
+  services.
 - **Single replica, in-memory state.** After a restart the de-duplication state, the hourly
   investigation budget and the e-mail cooldowns are lost: an ongoing incident is investigated
   again and users may be e-mailed again. There is no high availability, and there is a monitoring
