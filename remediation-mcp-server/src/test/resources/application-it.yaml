@@ -1,0 +1,16 @@
+# Profile of the use case tests (@IntegrationTest). The base URLs come from the two WireMock servers.
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${keycloak.base-url}/realms/remediation
+          jwk-set-uri: ${keycloak.base-url}/realms/remediation/protocol/openid-connect/certs
+
+remediation:
+  idp:
+    token-uri: ${keycloak.base-url}/realms/remediation/protocol/openid-connect/token
+    # Not a real secret: it only has to be recognised if it ever shows up in an output.
+    client-secret: it-client-secret-0000-not-real
+  target:
+    read-timeout: PT3S

@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Spring Boot 4.2.0 GA (Maven Central release, 2026-11-19). Independent module: it is NOT part of the
+         agent-monitoring build (no multi-module conversion), build it from the repository root with
+         ./mvnw -B -f remediation-mcp-server/pom.xml verify -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>ch.poc</groupId>
+    <artifactId>remediation-mcp-server</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <name>remediation-mcp-server</name>
+    <description>MCP server exposing remediation actions on a third-party service, secured by an OAuth 2.0 JWT
+        and RFC 8693 token exchange (POC)</description>
+
+    <properties>
+        <java.version>25</java.version>
+        <maven.compiler.release>${java.version}</maven.compiler.release>
+
+        <!-- Spring AI 2.1.0 GA (Maven Central 2026-11-19), built against Spring Boot 4.2.0. It brings the MCP Java
+             SDK 2.2.0. -->
+        <spring-ai.version>2.1.0</spring-ai.version>
+
+        <!-- Libraries not managed by the Spring Boot / Spring AI BOMs. Latest stable on Maven Central, checked on
+             2026-11-29 (maven-metadata.xml):
+               wiremock-spring-boot 4.4.3 (2026-10-05), archunit-junit5 1.5.1 (2026-09-25),
+               testcontainers-keycloak 4.4.1 (2026-11-21).
+             Managed by the Boot BOM: Testcontainers 2.0.5 (latest 2.0.5), nimbus-jose-jwt 10.9.1
+             (Central has 10.11, the Boot BOM is kept on purpose), JSpecify 1.0.x. -->
+        <wiremock-spring-boot.version>4.4.3</wiremock-spring-boot.version>
+        <archunit.version>1.5.1</archunit.version>
+        <testcontainers-keycloak.version>4.4.1</testcontainers-keycloak.version>
+
+        <!-- Keycloak image used by the Testcontainers ITs. quay.io/keycloak/keycloak:26.8.2 is the documented
+             image but could NOT be pulled/tested from the sandbox (HTTP 403); docker.io/keycloak/keycloak:26.8.2
+             was seen on Docker Hub. Override with -Dkeycloak.image=... -->
+        <keycloak.image>quay.io/keycloak/keycloak:26.8.2</keycloak.image>
+
+        <!-- Defined (empty) so that the late-evaluated @{argLine} below always resolves. -->
+        <argLine></argLine>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- The MCP Java SDK 2.2.0 needs json-schema-validator 3.x (com.networknt.schema.dialect.Dialects), but
+                 WireMock 3.13.2 (test scope) pulls 1.5.9, which wins Maven's nearest-wins mediation and makes the
+                 MCP server fail to start in the tests (NoClassDefFoundError). Pinned to the version the SDK
+                 declares. WireMock's JSON-schema stub matching (matchesJsonSchema) is not used by the tests. -->
+            <dependency>
+                <groupId>com.networknt</groupId>
+                <artifactId>json-schema-validator</artifactId>
+                <version>3.0.8</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <!-- MCP server, Streamable HTTP over Spring MVC. The starter brings the deprecated
+             spring-boot-starter-web: it is replaced by spring-boot-starter-webmvc below. -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-starter-web</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <!-- Only /actuator/health is exposed (see application.yaml and SecurityConfiguration). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <!-- Auto-configured RestClient.Builder (outgoing HTTP: token endpoint and third-party service). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-restclient</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
+        </dependency>
+        <!-- Only for RestClientTokenExchangeTokenResponseClient and ClientRegistration (RFC 8693 request and
+             response handling). No spring.security.oauth2.client.* property is used. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-client</artifactId>
+        </dependency>
+        <!-- Null-safety contract of domain and application (@NullMarked); version managed by the Boot BOM. -->
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+        </dependency>
+
+        <!-- Tests -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Boot 4: RestTestClient (@AutoConfigureRestTestClient) lives in spring-boot-resttestclient. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-resttestclient</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.wiremock.integrations</groupId>
+            <artifactId>wiremock-spring-boot</artifactId>
+            <version>${wiremock-spring-boot.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <version>${archunit.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- Real Keycloak in a container. Testcontainers 2.x: the artifact is testcontainers-junit-jupiter (the old
+             org.testcontainers:junit-jupiter stops at 1.21.4). Versions managed by the Boot BOM (2.0.5). -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.github.dasniko</groupId>
+            <artifactId>testcontainers-keycloak</artifactId>
+            <version>${testcontainers-keycloak.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>enforce-build-environment</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <requireJavaVersion>
+                                    <version>[25,)</version>
+                                </requireJavaVersion>
+                                <requireMavenVersion>
+                                    <version>[3.9.0,)</version>
+                                </requireMavenVersion>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- One property per dependency holding its jar path: used to attach Mockito as a Java agent. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>dependency-paths</id>
+                        <goals>
+                            <goal>properties</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- Unit tests (*Test). The test output goes to target/surefire-reports/*-output.txt, where the CI
+                 greps it for JWTs (eyJ...). -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>@{argLine} -javaagent:${org.mockito:mockito-core:jar}</argLine>
+                    <redirectTestOutputToFile>true</redirectTestOutputToFile>
+                    <includes>
+                        <include>**/*Test.java</include>
+                    </includes>
+                </configuration>
+            </plugin>
+            <!-- Integration tests (*IT): @SpringBootTest and Testcontainers. -Drequire.docker=true makes the
+                 Keycloak ITs FAIL (instead of being skipped) when no Docker daemon is available. The system
+                 property is passed to the forked JVM through systemPropertyVariables. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <argLine>@{argLine} -javaagent:${org.mockito:mockito-core:jar}</argLine>
+                    <redirectTestOutputToFile>true</redirectTestOutputToFile>
+                    <includes>
+                        <include>**/*IT.java</include>
+                    </includes>
+                    <systemPropertyVariables>
+                        <keycloak.image>${keycloak.image}</keycloak.image>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
