@@ -53,7 +53,7 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       # Build only (no push): checks that the Dockerfile and the layered extraction work.
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           push: false
