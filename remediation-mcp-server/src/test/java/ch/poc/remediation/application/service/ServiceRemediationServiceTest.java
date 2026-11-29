@@ -5,7 +5,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 
 import ch.poc.remediation.application.port.in.Outcome;
 import ch.poc.remediation.application.port.in.RemediationCommand;
@@ -13,6 +16,7 @@ import ch.poc.remediation.application.port.in.RemediationResult;
 import ch.poc.remediation.application.port.out.AuditEvent;
 import ch.poc.remediation.application.port.out.AuditTrail;
 import ch.poc.remediation.application.port.out.ExecutionMode;
+import ch.poc.remediation.application.port.out.FailureReason;
 import ch.poc.remediation.application.port.out.RemediationOutcome;
 import ch.poc.remediation.application.port.out.RemediationTarget;
 import ch.poc.remediation.domain.ActionKind;
@@ -31,9 +35,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 
 /** Branching logic (policy, cooldown, rate limit, dry-run) that is awkward to reach through the ITs. */
 @ExtendWith(MockitoExtension.class)
+// Lenient: the default answers of the target are set for every test, and each test uses only one of them.
+@MockitoSettings(strictness = Strictness.LENIENT)
 class ServiceRemediationServiceTest {
 
     private static final Caller OPERATOR = new Caller("alice", Set.of(Role.OPERATOR), "frontend", "jti-a");
@@ -62,16 +70,16 @@ class ServiceRemediationServiceTest {
 
     private AuditEvent lastAudit() {
         var captor = ArgumentCaptor.forClass(AuditEvent.class);
-        then(auditTrail).should(org.mockito.Mockito.atLeastOnce()).record(captor.capture());
+        then(auditTrail).should(atLeastOnce()).record(captor.capture());
         return captor.getValue();
     }
 
     @BeforeEach
     void target_accepts_by_default() {
-        org.mockito.Mockito.lenient().when(target.execute(any(), any(), any(), eq(ExecutionMode.EXECUTE)))
-                .thenReturn(new RemediationOutcome.Accepted());
-        org.mockito.Mockito.lenient().when(target.execute(any(), any(), any(), eq(ExecutionMode.DRY_RUN)))
-                .thenReturn(new RemediationOutcome.DryRunCompleted());
+        given(target.execute(any(), any(), any(), eq(ExecutionMode.EXECUTE)))
+                .willReturn(new RemediationOutcome.Accepted());
+        given(target.execute(any(), any(), any(), eq(ExecutionMode.DRY_RUN)))
+                .willReturn(new RemediationOutcome.DryRunCompleted());
     }
 
     @Test
@@ -266,7 +274,7 @@ class ServiceRemediationServiceTest {
     @Test
     void should_answer_upstream_unavailable_when_the_target_cannot_be_reached() {
         // Arrange
-        given(target.execute(any(), any(), any(), any())).willReturn(new RemediationOutcome.Unavailable());
+        given(target.execute(any(), any(), any(), any())).willReturn(new RemediationOutcome.Unavailable(FailureReason.TARGET_IO));
 
         // Act
         var result = serviceWith(false, 20).remediate(restart(OPERATOR, "shop-api"));
@@ -276,10 +284,37 @@ class ServiceRemediationServiceTest {
     }
 
     @Test
+    void should_audit_the_reason_and_the_http_status_but_answer_closed_when_the_target_is_unavailable() {
+        // Arrange
+        given(target.execute(any(), any(), any(), any()))
+                .willReturn(new RemediationOutcome.Unavailable(FailureReason.TOKEN_EXCHANGE_REFUSED, 403));
+
+        // Act
+        var result = serviceWith(false, 20).remediate(restart(OPERATOR, "shop-api"));
+
+        // Assert
+        assertThat(result).isEqualTo(RemediationResult.of(Outcome.UPSTREAM_UNAVAILABLE));
+        var event = lastAudit();
+        assertThat(event.failure()).isEqualTo(FailureReason.TOKEN_EXCHANGE_REFUSED);
+        assertThat(event.downstreamStatus()).isEqualTo(403);
+        assertThat(event.downstream()).isEqualTo(AuditEvent.Downstream.UNAVAILABLE);
+    }
+
+    @Test
+    void should_audit_no_failure_when_the_action_is_done() {
+        // Act
+        serviceWith(false, 20).remediate(restart(OPERATOR, "shop-api"));
+
+        // Assert
+        assertThat(lastAudit().failure()).isNull();
+        assertThat(lastAudit().downstreamStatus()).isNull();
+    }
+
+    @Test
     void should_answer_upstream_unavailable_when_the_token_exchange_fails_in_dry_run() {
         // Arrange: in dry-run the target still exchanges the token; a failure must not look like a success
         given(target.execute(any(), any(), any(), eq(ExecutionMode.DRY_RUN)))
-                .willReturn(new RemediationOutcome.Unavailable());
+                .willReturn(new RemediationOutcome.Unavailable(FailureReason.TARGET_IO));
 
         // Act
         var result = serviceWith(true, 20).remediate(restart(OPERATOR, "shop-api"));
@@ -318,7 +353,7 @@ class ServiceRemediationServiceTest {
 
         // Assert
         var captor = ArgumentCaptor.forClass(AuditEvent.class);
-        then(auditTrail).should(org.mockito.Mockito.times(5)).record(captor.capture());
+        then(auditTrail).should(times(5)).record(captor.capture());
         assertThat(captor.getAllValues()).extracting(AuditEvent::decision).containsExactly(Outcome.DONE,
                 Outcome.COOLDOWN, Outcome.DENIED, Outcome.UNKNOWN_SERVICE, Outcome.INVALID_INPUT);
     }
@@ -326,7 +361,7 @@ class ServiceRemediationServiceTest {
     @Test
     void should_still_answer_when_the_audit_trail_misbehaves() {
         // Arrange: the port contract says "never throws"; the service must not rely on it for the decision
-        org.mockito.Mockito.doThrow(new IllegalStateException("audit down")).when(auditTrail).record(any());
+        willThrow(new IllegalStateException("audit down")).given(auditTrail).record(any());
 
         // Act
         var result = serviceWith(false, 20).remediate(restart(OPERATOR, "shop-api"));

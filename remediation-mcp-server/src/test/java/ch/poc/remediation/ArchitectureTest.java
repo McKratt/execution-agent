@@ -98,10 +98,23 @@ class ArchitectureTest {
         .should().dependOnClassesThat().areAnnotatedWith(Configuration.class);
 
     // Outgoing HTTP goes through RestClient built from the injected builder: no raw client, no static factory.
+    // One exception: the configuration of the adapter names java.net.http.HttpClient to force HTTP/1.1 on the client that
+    // Boot's builder creates (there is no property for it).
+    private static final String HTTP_CLIENT_CONFIGURATION =
+            "ch.poc.remediation.adapter.out.remediation.RemediationRestAdapterConfiguration";
+
     @ArchTest
     static final ArchRule noRawHttpClient = noClasses()
+        .that().doNotHaveFullyQualifiedName(HTTP_CLIENT_CONFIGURATION)
         .should().dependOnClassesThat().resideInAnyPackage("java.net.http..", "org.apache.hc..", "okhttp3..")
         .orShould().dependOnClassesThat().haveFullyQualifiedName("java.net.HttpURLConnection");
+
+    @ArchTest
+    static final ArchRule theHttpClientConfigurationOnlyTouchesTheProtocolVersion = classes()
+        .that().haveFullyQualifiedName(HTTP_CLIENT_CONFIGURATION)
+        .should().onlyDependOnClassesThat(com.tngtech.archunit.base.DescribedPredicate.not(
+                com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage("java.net.http.."))
+            .or(com.tngtech.archunit.core.domain.JavaClass.Predicates.belongToAnyOf(java.net.http.HttpClient.class)));
 
     @ArchTest
     static final ArchRule restClientComesFromTheInjectedBuilder = noClasses()

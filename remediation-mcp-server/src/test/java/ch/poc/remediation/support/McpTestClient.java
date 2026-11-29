@@ -8,6 +8,7 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
@@ -42,15 +43,26 @@ public final class McpTestClient implements AutoCloseable {
     }
 
     private final McpSyncClient client;
+    private final AtomicInteger initializeRequests;
 
-    private McpTestClient(McpSyncClient client) {
+    private McpTestClient(McpSyncClient client, AtomicInteger initializeRequests) {
         this.client = client;
+        this.initializeRequests = initializeRequests;
+    }
+
+    /** How many {@code initialize} requests this client sent: more than one means the session was not reused. */
+    public int initializeRequests() {
+        return initializeRequests.get();
     }
 
     public static McpTestClient connect(int port, Supplier<String> token) {
+        var initializeRequests = new AtomicInteger();
         var transport = HttpClientStreamableHttpTransport.builder("http://localhost:" + port)
             .endpoint("/mcp")
             .httpRequestCustomizer((builder, method, uri, body, context) -> {
+                if (body != null && body.contains("\"method\":\"initialize\"")) {
+                    initializeRequests.incrementAndGet();
+                }
                 var current = token.get();
                 if (current != null) {
                     builder.header("Authorization", "Bearer " + current);
@@ -59,7 +71,7 @@ public final class McpTestClient implements AutoCloseable {
             .build();
         var client = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(15)).build();
         client.initialize();
-        return new McpTestClient(client);
+        return new McpTestClient(client, initializeRequests);
     }
 
     public static McpTestClient connect(int port, String token) {
