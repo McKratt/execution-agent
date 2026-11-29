@@ -312,7 +312,13 @@ from the Dockerfile, answered 21 checks of `app-smoke.py`, 0 failed. `mcp-server
 That is one run, on one commit, with a fake third party (WireMock): it is evidence for this proof of concept on that
 scope, not for production use. The earlier runs and their causes (a test of the work in progress, the HTTP/1.1
 problem of 8.8, a realm description that was too long for Keycloak) are in API-NOTES 10.7. The author's own local
-run (JDK 25, no Docker): 131 unit tests and 90 integration tests, 0 failures, 16 skipped (the two real-Keycloak classes).
+run (JDK 25, no Docker), now on the default protocol: 131 unit tests and 110 integration tests, 0 failures, 16 skipped (the two real-Keycloak classes).
+
+The revision-2026-07-28 default (D17, commit be9d9bc) is covered by a later run, [run 46275886634](https://github.com/McKratt/execution-agent/actions/runs/46275886634): all 6 jobs
+green. In `mcp-server`: Surefire 131 and Failsafe 110 tests, 0 failures, 0 skipped; `RealmTokenExchangeIT` 9 of 9 and `RemediationWithKeycloakIT` 7 of 7 against a real Keycloak
+26.8.2; `ModernProtocolIT` 12, `StreamableFallbackIT` 10, `ReferenceHostIT` 3; the "Keycloak ITs ran" step and the JWT scan (28 output files) passed.
+`keycloak-realm-smoke`: 37 checks, 0 failed. `mcp-server-app-smoke`: 22 checks of `app-smoke.py` against the container on the default protocol, 0 failed (`server/discover`
+declared `2026-07-28`; no response carried a `Mcp-Session-Id`). `mcp-server-docker`: image built. This is still one run per commit, with a fake third party and no real host.
 
 ### 8.1 Scope and trust model
 
@@ -583,8 +589,7 @@ On the server side, dry-run, policy and cooldown are the only protections.
   conversely a 2026-07-28 client fails against that fallback (`StreamableFallbackIT`). The Anthropic connector documentation links
   to 2025-11-25 and its compatibility with 2026-07-28 is **unknown**: nothing was tried with it or with any real host. Proven locally
   (JDK 25) with a fake Keycloak: the default with no property and by mutation, `server/discover`, the audience matrix replayed through it,
-  no session and no `initialize`, the fallback's essentials. **Not proven:** the 16 real-Keycloak tests and the container smoke
-  test on the default protocol (see the start of section 8 for what CI has shown), any real host, `Origin` validation, and the Spring AI
+  no session and no `initialize`, the fallback's essentials. **Not proven:** any real host, `Origin` validation, and the Spring AI
   client auto-configuration `connections.<n>.protocol=MODERN` (the client starter is not a dependency; only programmatic classes are
   tested). `mcp-server-security` does not mention `MODERN`; `STATELESS` with security is unverified.
 - **Spring AI 2.1.0's modern transport cannot restart.** `ModernTransportLifecycle.stop()` calls `closeGracefully()` on the transport,

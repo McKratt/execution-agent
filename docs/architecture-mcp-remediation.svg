@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1185" width="1000" height="1185" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1232" width="1000" height="1232" role="img" aria-labelledby="t d">
   <title id="t">Serveur MCP de remédiation : trajet du JWT</title>
   <desc id="d">L'utilisateur obtient un jeton T1 auprès de Keycloak. T1 atteint le serveur MCP dans l'en-tête Authorization, par deux chemins d'hôte (plateforme de modèle, ou backend avec client MCP), sans jamais passer par le modèle. Le serveur valide T1, contrôle les droits, échange T1 contre un jeton T2 distinct auprès de Keycloak, puis appelle le service tiers avec T2. L'agent de monitoring existant reste dans une zone séparée.</desc>
   <style>
@@ -42,7 +42,7 @@
     <marker id="ar-fg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="a-fg" d="M0,0 L10,5 L0,10 z"/></marker>
   </defs>
 
-  <rect width="1000" height="1185" fill="var(--bg)"/>
+  <rect width="1000" height="1232" fill="var(--bg)"/>
 
   <!-- Titre -->
   <text class="h" x="20" y="30">Serveur MCP de remédiation : trajet du JWT, de l'utilisateur au service tiers</text>
@@ -104,7 +104,7 @@
   <!-- Serveur MCP -->
   <rect class="zn" x="565" y="150" width="220" height="590" rx="8"/>
   <text class="c b" x="675" y="175">Serveur MCP (NOUVEAU)</text>
-  <text class="c m" x="675" y="193">remédiation · port 8081</text>
+  <text class="c m" x="675" y="193">MCP 2026-07-28, sans session</text>
 
   <rect class="bx" x="580" y="215" width="190" height="85" rx="6"/>
   <text class="b" x="598" y="241">Valider T1</text>
@@ -200,20 +200,23 @@
   <text x="45" y="946">(c) Le backend appelle le modèle sans T1 ; le modèle répond par un tool_call.</text>
   <text x="20" y="968"><tspan class="b">3</tspan>  POST /mcp avec Authorization: Bearer T1, posé par la plateforme (a) ou par le client MCP (c).</text>
 
+  <text x="45" y="990">Révision 2026-07-28 (défaut) : un POST par message, ni initialize ni Mcp-Session-Id ; repli STREAMABLE.</text>
+
   <!-- Légende -->
-  <text class="b" x="20" y="1008">Légende</text>
-  <path class="l-t1" d="M20,1030 H70" marker-end="url(#ar-t1)"/>
-  <text x="82" y="1035"><tspan class="t1">T1</tspan> : jeton reçu, aud = remediation-mcp-server</text>
-  <path class="l-t2" d="M20,1056 H70" marker-end="url(#ar-t2)"/>
-  <text x="82" y="1061"><tspan class="t2">T2</tspan> : jeton échangé, aud = remediation-api seul</text>
-  <rect class="fr" x="520" y="1021" width="50" height="18" rx="5"/>
-  <text x="582" y="1035">frontière : le modèle ne voit jamais le jeton</text>
-  <circle class="nvc" cx="545" cy="1052" r="11"/><text class="nvt" x="545" y="1057">?</text>
-  <text x="582" y="1061">NON VÉRIFIÉ ou non fait, voir A à C</text>
+  <text class="b" x="20" y="1030">Légende</text>
+  <path class="l-t1" d="M20,1052 H70" marker-end="url(#ar-t1)"/>
+  <text x="82" y="1057"><tspan class="t1">T1</tspan> : jeton reçu, aud = remediation-mcp-server</text>
+  <path class="l-t2" d="M20,1078 H70" marker-end="url(#ar-t2)"/>
+  <text x="82" y="1083"><tspan class="t2">T2</tspan> : jeton échangé, aud = remediation-api seul</text>
+  <rect class="fr" x="520" y="1043" width="50" height="18" rx="5"/>
+  <text x="582" y="1057">frontière : le modèle ne voit jamais le jeton</text>
+  <circle class="nvc" cx="545" cy="1074" r="11"/><text class="nvt" x="545" y="1079">?</text>
+  <text x="582" y="1083">NON VÉRIFIÉ ou non fait, voir A à D</text>
 
   <!-- Points non vérifiés -->
-  <text class="nv" x="20" y="1100">Points NON VÉRIFIÉS ou NON FAITS</text>
-  <text x="20" y="1124"><tspan class="nv">A</tspan>  Plateforme : jeton envoyé en en-tête et invisible du modèle (la doc Anthropic ne le dit pas).</text>
-  <text x="20" y="1144"><tspan class="nv">B</tspan>  Compatibilité du connecteur Anthropic avec la spec MCP 2026-07-28 : inconnue.</text>
-  <text x="20" y="1164"><tspan class="nv">C</tspan>  Downscoping Keycloak (downscope-assertion-grant-enforcer) : non fait, absent du realm.</text>
+  <text class="nv" x="20" y="1122">Points NON VÉRIFIÉS ou NON FAITS</text>
+  <text x="20" y="1146"><tspan class="nv">A</tspan>  Plateforme : jeton envoyé en en-tête et invisible du modèle (la doc Anthropic ne le dit pas).</text>
+  <text x="20" y="1166"><tspan class="nv">B</tspan>  Compatibilité du connecteur Anthropic avec la révision 2026-07-28 (défaut du serveur) : inconnue.</text>
+  <text x="20" y="1186"><tspan class="nv">C</tspan>  Downscoping Keycloak (downscope-assertion-grant-enforcer) : non fait, absent du realm.</text>
+  <text x="20" y="1206"><tspan class="nv">D</tspan>  Hôtes d'une révision antérieure : refusés par défaut (non dual-era). Repli : REMEDIATION_MCP_PROTOCOL=STREAMABLE.</text>
 </svg>
