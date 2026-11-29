@@ -1,6 +1,7 @@
 package ch.poc.remediation.adapter.out.remediation;
 
 import ch.poc.remediation.application.port.out.ExecutionMode;
+import ch.poc.remediation.application.port.out.FailureReason;
 import ch.poc.remediation.application.port.out.RemediationOutcome;
 import ch.poc.remediation.application.port.out.RemediationTarget;
 import ch.poc.remediation.domain.Caller;
@@ -8,14 +9,16 @@ import ch.poc.remediation.domain.RemediationAction;
 import ch.poc.remediation.domain.ServiceName;
 import ch.poc.remediation.domain.ServiceState;
 import ch.poc.remediation.domain.ServiceStatus;
-import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 /**
  * Calls the third-party service on behalf of the caller. For each call it:
@@ -53,17 +56,21 @@ final class RemediationRestAdapter implements RemediationTarget {
     @Override
     public RemediationOutcome fetchStatus(Caller caller, ServiceName service) {
         try {
-            var token = downstreamToken(caller);
-            if (token.isEmpty()) {
-                return new RemediationOutcome.Unavailable();
+            var exchange = downstreamToken(caller);
+            if (!(exchange instanceof KeycloakTokenExchanger.Exchange.Token token)) {
+                return unavailable(exchange);
             }
             var response = targetClient.get()
                 .uri("/services/{name}/status", service.value())
-                .headers(headers -> headers.setBearerAuth(token.get()))
+                .headers(headers -> headers.setBearerAuth(token.value()))
                 .retrieve()
                 .toEntity(StatusBody.class);
-            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
-                return new RemediationOutcome.Unavailable();
+            if (!response.getStatusCode().is2xxSuccessful()) {
+                return new RemediationOutcome.Unavailable(FailureReason.TARGET_STATUS,
+                        response.getStatusCode().value());
+            }
+            if (response.getBody() == null) {
+                return new RemediationOutcome.Unavailable(FailureReason.TARGET_INVALID_RESPONSE);
             }
             return toStatus(response.getBody());
         }
@@ -76,9 +83,9 @@ final class RemediationRestAdapter implements RemediationTarget {
     public RemediationOutcome execute(Caller caller, ServiceName service, RemediationAction action,
             ExecutionMode mode) {
         try {
-            var token = downstreamToken(caller);
-            if (token.isEmpty()) {
-                return new RemediationOutcome.Unavailable();
+            var exchange = downstreamToken(caller);
+            if (!(exchange instanceof KeycloakTokenExchanger.Exchange.Token token)) {
+                return unavailable(exchange);
             }
             if (mode == ExecutionMode.DRY_RUN) {
                 // Identity and token exchange are proven; the call that changes the service is not made.
@@ -86,14 +93,14 @@ final class RemediationRestAdapter implements RemediationTarget {
             }
             var request = targetClient.post()
                 .uri(pathOf(action), service.value())
-                .headers(headers -> headers.setBearerAuth(token.get()));
+                .headers(headers -> headers.setBearerAuth(token.value()));
             if (action instanceof RemediationAction.Scale scale) {
                 request = request.body(new ScaleBody(scale.replicas()));
             }
             // A redirect is not followed: it comes back as a non-2xx answer and is refused below.
             var response = request.retrieve().toBodilessEntity();
             return response.getStatusCode().is2xxSuccessful() ? new RemediationOutcome.Accepted()
-                    : new RemediationOutcome.Unavailable();
+                    : new RemediationOutcome.Unavailable(FailureReason.TARGET_STATUS, response.getStatusCode().value());
         }
         catch (RuntimeException failure) {
             return unavailable(failure);
@@ -109,26 +116,26 @@ final class RemediationRestAdapter implements RemediationTarget {
     }
 
     /**
-     * The token of the target audience for the user of the current request, or empty (fail closed) when there is no
-     * authenticated JWT, when it is not the caller's, or when the exchange failed.
+     * The token of the target audience for the user of the current request, or the reason why there is none (fail
+     * closed): no authenticated JWT, a JWT that is not the caller's, or a failed exchange.
      */
-    private Optional<String> downstreamToken(Caller caller) {
+    private KeycloakTokenExchanger.Exchange downstreamToken(Caller caller) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (!(authentication instanceof JwtAuthenticationToken jwtAuthentication)) {
             log.warn("No authenticated JWT in the security context: the target is not called");
-            return Optional.empty();
+            return new KeycloakTokenExchanger.Exchange.Failed(FailureReason.NO_SECURITY_CONTEXT, null);
         }
         Jwt incoming = jwtAuthentication.getToken();
         if (!caller.subject().equals(incoming.getSubject())) {
             log.warn("The JWT of the security context is not the caller's: the target is not called");
-            return Optional.empty();
+            return new KeycloakTokenExchanger.Exchange.Failed(FailureReason.SUBJECT_MISMATCH, null);
         }
         return tokenExchanger.exchange(incoming);
     }
 
     private static RemediationOutcome toStatus(StatusBody body) {
         if (body.replicas() == null || body.replicas() < 0) {
-            return new RemediationOutcome.Unavailable();
+            return new RemediationOutcome.Unavailable(FailureReason.TARGET_INVALID_RESPONSE);
         }
         return new RemediationOutcome.StatusRead(new ServiceStatus(stateOf(body.state()), body.replicas()));
     }
@@ -146,9 +153,23 @@ final class RemediationRestAdapter implements RemediationTarget {
         };
     }
 
+    private static RemediationOutcome unavailable(KeycloakTokenExchanger.Exchange exchange) {
+        var failed = (KeycloakTokenExchanger.Exchange.Failed) exchange;
+        return new RemediationOutcome.Unavailable(failed.reason(), failed.httpStatus());
+    }
+
     private static RemediationOutcome unavailable(RuntimeException failure) {
-        // Class name only: messages of HTTP client exceptions can carry URLs and response bodies.
-        log.warn("Call to the target service failed ({})", failure.getClass().getSimpleName());
-        return new RemediationOutcome.Unavailable();
+        // Class name, reason and status only: messages of HTTP client exceptions can carry URLs and response bodies.
+        RemediationOutcome.Unavailable outcome = switch (failure) {
+            case RestClientResponseException http -> new RemediationOutcome.Unavailable(FailureReason.TARGET_STATUS,
+                    http.getStatusCode().value());
+            case ResourceAccessException io -> new RemediationOutcome.Unavailable(FailureReason.TARGET_IO);
+            case RestClientException decoding -> new RemediationOutcome.Unavailable(
+                    FailureReason.TARGET_INVALID_RESPONSE);
+            default -> new RemediationOutcome.Unavailable(FailureReason.UNEXPECTED);
+        };
+        log.warn("Call to the target service failed (reason={}, httpStatus={}, {})", outcome.reason(),
+                outcome.httpStatus() == null ? "-" : outcome.httpStatus(), failure.getClass().getSimpleName());
+        return outcome;
     }
 }
