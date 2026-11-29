@@ -173,11 +173,12 @@
   <text class="c t2" x="800" y="510">T2</text>
 
   <!-- Service tiers -->
-  <rect class="bx" x="840" y="580" width="145" height="100" rx="6"/>
+  <rect class="bx" x="840" y="580" width="145" height="116" rx="6"/>
   <text class="c b" x="912" y="605">Service tiers</text>
   <text class="c" x="912" y="623">remediation-api</text>
-  <text class="c m" x="912" y="641">valide aud =</text>
-  <text class="c m" x="912" y="659">remediation-api</text>
+  <text class="c m" x="912" y="641">doit valider aud :</text>
+  <text class="c m" x="912" y="659">le faux tiers du POC</text>
+  <text class="c m" x="912" y="677">ne le fait pas</text>
   <path class="l-t2" d="M770,590 H840" marker-end="url(#ar-t2)"/>
   <circle class="bd-t2" cx="805" cy="590" r="11"/><text class="c b" x="805" y="595">7</text>
 
