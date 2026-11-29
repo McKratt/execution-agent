@@ -302,14 +302,16 @@ The versions and the sources of the facts below are in [`API-NOTES.md`](API-NOTE
 Conventions: **verified** = read in the source at a release tag, in the official documentation or in the
 Maven Central metadata (the exact source is given); **verified by run** = executed, in a research PoC (JDK 21, not
 on this module) or in this module's own tests (the test, the command or the CI run is named); **unverified** = not
-checked. This section describes the code of the module at commit 005988e. Evidence from GitHub Actions comes from
-[run 46261616816](https://github.com/McKratt/execution-agent/actions/runs/46261616816) (commit 51bc774): the job
-`keycloak-realm-smoke` was green against a real Keycloak 26.8.2, and in the job `mcp-server` `RealmTokenExchangeIT`
-(8 of 8) and 5 of the 6 tests of `RemediationWithKeycloakIT` passed against it. The sixth failed because of the
-HTTP/1.1 problem in 8.8, which was fixed in a later commit. The author's local run (JDK 25, no Docker):
-131 unit tests and 90 integration tests, 0 failures, 16 skipped (the two real-Keycloak classes).
-TODO-INTEGRATION: results of the CI run of commit 005988e (jobs `mcp-server`, `mcp-server-docker`,
-`keycloak-realm-smoke`, `mcp-server-app-smoke`); nothing below is claimed from that run.
+checked. This section describes the code of the module at commit 1f1e94d. The main evidence from GitHub Actions is
+[run 46263594900](https://github.com/McKratt/execution-agent/actions/runs/46263594900) (commit 1f1e94d, started by hand with
+`workflow_dispatch`): all 6 jobs green. In `mcp-server`: Surefire 131 tests and Failsafe 90 tests, 0 failures, 0 skipped,
+among them `RealmTokenExchangeIT` (9 of 9) and `RemediationWithKeycloakIT` (7 of 7) against a real Keycloak 26.8.2
+(Testcontainers). `keycloak-realm-smoke`: 37 checks, 0 failed. `mcp-server-app-smoke`: the server's container, built
+from the Dockerfile, answered 21 checks of `app-smoke.py`, 0 failed. `mcp-server-docker`: the image built.
+That is one run, on one commit, with a fake third party (WireMock): it is evidence for this proof of concept on that
+scope, not for production use. The earlier runs and their causes (a test of the work in progress, the HTTP/1.1
+problem of 8.8, a realm description that was too long for Keycloak) are in API-NOTES 10.7. The author's own local
+run (JDK 25, no Docker): 131 unit tests and 90 integration tests, 0 failures, 16 skipped (the two real-Keycloak classes).
 
 ### 8.1 Scope and trust model
 
@@ -421,7 +423,7 @@ Rules taken from the hexagonal plugin (first edition) and applied by this module
   `ServerMcpAnnotatedBeans`, built in `auto-configurations/mcp/spring-ai-autoconfigure-mcp-server-common/.../annotations/McpServerAnnotationScannerAutoConfiguration.java`
   at spring-ai tag v2.1.0). The class and its tool methods are **package-private** and are found:
   `RemediationFlowIT.should_list_the_annotations_of_the_four_tools_when_the_client_asks` lists the four tools with
-  their annotations (green locally and in run 46261616816).
+  their annotations (green locally and in run 46263594900).
 - Outgoing HTTP uses a `RestClient` built from the injected `RestClient.Builder`, with explicit timeouts,
   redirects disabled and **HTTP/1.1 forced** (see 8.8). ArchUnit forbids `RestClient.create()` and direct
   `java.net.http` use; the only exception, named in the rule, is `RemediationRestAdapterConfiguration`, which must
@@ -447,19 +449,19 @@ agent is out of scope.
 | Where the token comes from | Only the `Authorization: Bearer` header. Query string and form body are refused (Spring's `DefaultBearerTokenResolver` defaults). The server never reads `_meta`, the MCP transport context or the arguments | [verified] spring-security tag 7.2.0, `oauth2/oauth2-resource-server/src/main/java/org/springframework/security/oauth2/server/resource/web/DefaultBearerTokenResolver.java` (`allowUriQueryParameter` and `allowFormEncodedBodyParameter` are `false`); [verified by run] `?access_token=<valid jwt>` gives 401; MCP `docs/specification/2026-07-28/basic/authorization/index.mdx` "Token Requirements". The matrix IT is the proof for this module |
 | `aud` | `spring.security.oauth2.resourceserver.jwt.audiences = remediation-mcp-server`; at least one match is enough | [verified] spring-boot tag v4.2.0, `module/spring-boot-security-oauth2-resource-server/src/main/java/org/springframework/boot/security/oauth2/server/resource/autoconfigure/JwtDecoderConfiguration.java` (`getValidator()`); [verified by run] wrong `aud` gives 401 |
 | `exp` | **Mandatory.** `JwtTimestampValidator` with `setAllowEmptyExpiryClaim(false)` | [verified] spring-security tag 7.2.0, `oauth2/oauth2-jose/src/main/java/org/springframework/security/oauth2/jwt/JwtTimestampValidator.java` (`allowEmptyExpiryClaim` is `true` by default); [verified by run] a correctly signed JWT without `exp` was accepted by default (research test `WithoutExpRequired`) and refused with the setter |
-| `azp` | Must be in `remediation.idp.authorized-parties` (default `[frontend]`). Defends against another client of the realm that obtained an audience mapper | Design decision (advisor S2). [verified by run] `AuthorizedPartyValidatorTest` and the audience matrix of `ResourceServerSecurityIT`; removing the `azp` and `exp` validator beans made 3 of its 27 tests fail (author's mutation run). Against a real Keycloak: `other-app` (no server audience) gives 401 in `RemediationWithKeycloakIT`, which passed in run 46261616816; the client `rogue-app` (server audience, `azp=rogue-app`) was added afterwards and its tests have not run against a real Keycloak yet |
+| `azp` | Must be in `remediation.idp.authorized-parties` (default `[frontend]`). Defends against another client of the realm that obtained an audience mapper | Design decision (advisor S2). [verified by run] `AuthorizedPartyValidatorTest` and the audience matrix of `ResourceServerSecurityIT`; removing the `azp` and `exp` validator beans made 3 of its 27 tests fail (author's mutation run). Against a real Keycloak: `other-app` (no server audience) gives 401 in `RemediationWithKeycloakIT`, which passed in run 46263594900 (7 of 7); the client `rogue-app` (server audience, `azp=rogue-app`) gives 401 in `RemediationWithKeycloakIT`, is checked by `RealmTokenExchangeIT` (9 of 9), and its token was refused with 401 by the containerised server in `app-smoke.py`, same run |
 | Downstream token replayed on the server | A JWT with `aud = [remediation-api]` is refused (the server only accepts its own audience) | Design decision (advisor S3), matrix IT |
 | Passthrough | **Forbidden.** T1 is never sent to the third party | [verified] MCP repository, `docs/specification/2026-07-28/basic/authorization/index.mdx` ("MCP servers MUST NOT accept or transit any other tokens") and `.../authorization/security-considerations.mdx` ("The MCP server MUST NOT pass through the token it received from the MCP client") |
-| Token exchange | RFC 8693 standard token exchange **V2**, internal to internal, from the confidential client `remediation-mcp-server` with `standard.token.exchange.enabled = true`. Parameters: `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, `subject_token`, `subject_token_type=urn:ietf:params:oauth:token-type:access_token`, `audience=remediation-api`. **No `scope`.** Basic client authentication | [verified] keycloak tag 26.8.2, `docs/guides/securing-apps/token-exchange.adoc` and `services/src/main/java/org/keycloak/protocol/oidc/tokenexchange/StandardTokenExchangeProvider.java`. [verified by run] against a real Keycloak 26.8.2 in run 46261616816: `local/keycloak/smoke.sh` (exchange accepted, 34 checks green) and `RealmTokenExchangeIT` (8 of 8) |
+| Token exchange | RFC 8693 standard token exchange **V2**, internal to internal, from the confidential client `remediation-mcp-server` with `standard.token.exchange.enabled = true`. Parameters: `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, `subject_token`, `subject_token_type=urn:ietf:params:oauth:token-type:access_token`, `audience=remediation-api`. **No `scope`.** Basic client authentication | [verified] keycloak tag 26.8.2, `docs/guides/securing-apps/token-exchange.adoc` and `services/src/main/java/org/keycloak/protocol/oidc/tokenexchange/StandardTokenExchangeProvider.java`. [verified by run] against a real Keycloak 26.8.2 in run 46261616816: `local/keycloak/smoke.sh` (exchange accepted, 34 checks green) and `RealmTokenExchangeIT` (9 of 9) in run 46263594900 (34 checks in run 46261616816, 37 since `rogue-app` was added) |
 | `subject_token_type` | Forced to `...:access_token`. Spring Security sends `...:jwt` for a `Jwt` subject and Keycloak 26.8 rejects it | [verified] spring-security tag 7.2.0, `oauth2/oauth2-client/src/main/java/org/springframework/security/oauth2/client/endpoint/TokenExchangeGrantRequest.java` ; [verified by run] `defaultSubjectTokenTypeForJwtIsJwt` ; Keycloak `StandardTokenExchangeProvider` ("Parameter 'subject_token' supports access tokens only") |
-| How the exchange is coded | **Manual.** `KeycloakTokenExchanger` (package-private, in `adapter/out/remediation`) posts the form with a `RestClient` built from the injected builder (explicit timeouts, no redirect, HTTP/1.1), reads the response with Spring's `OAuth2AccessTokenResponseHttpMessageConverter`, treats every non-2xx answer as a refusal without reading its body, and has no cache, no `ClientRegistration` and no `OAuth2AuthorizedClientService`. The request body is written as a stream. Reason: with Spring's `RestClientTokenExchangeTokenResponseClient` and the builder's `RestClient` (which worked functionally), `DefaultRestClient` printed the whole form, `subject_token` included, when `org.springframework.web.client` was at DEBUG, and `NoTokenLeakIT` failed | [verified by run] the leak was **observed** by the author while running this module's `NoTokenLeakIT`, not read in the Spring source; the streamed body is not printed and `NoTokenLeakIT` passes (also in run 46261616816). The contract allowed this fallback ("about 40 lines") |
-| Audience of the result | `audience` only **filters** `aud`; it cannot add one. `resource` is not supported. The realm produces `aud == ["remediation-api"]` exactly | [verified] keycloak tag 26.8.2, `services/src/main/java/org/keycloak/protocol/oidc/tokenexchange/AbstractTokenExchangeProvider.java` and `StandardTokenExchangeProvider.java`, `docs/guides/securing-apps/token-exchange.adoc`. [verified by run] `smoke.sh` in run 46261616816: `aud == ["remediation-api"]`, same `sub`, `azp=remediation-mcp-server`, no `act` claim, no `resource_access`, a wrong secret gives 401, an audience that is not granted (`frontend`) gives 400, an `other-app` token gives 403. In the same token Keycloak serializes a single `aud` as a **string**, and the server accepts it |
+| How the exchange is coded | **Manual.** `KeycloakTokenExchanger` (package-private, in `adapter/out/remediation`) posts the form with a `RestClient` built from the injected builder (explicit timeouts, no redirect, HTTP/1.1), reads the response with Spring's `OAuth2AccessTokenResponseHttpMessageConverter`, treats every non-2xx answer as a refusal without reading its body, and has no cache, no `ClientRegistration` and no `OAuth2AuthorizedClientService`. The request body is written as a stream. Reason: with Spring's `RestClientTokenExchangeTokenResponseClient` and the builder's `RestClient` (which worked functionally), `DefaultRestClient` printed the whole form, `subject_token` included, when `org.springframework.web.client` was at DEBUG, and `NoTokenLeakIT` failed | [verified by run] the leak was **observed** by the author while running this module's `NoTokenLeakIT`, not read in the Spring source; the streamed body is not printed and `NoTokenLeakIT` passes (also in run 46263594900). The contract allowed this fallback ("about 40 lines") |
+| Audience of the result | `audience` only **filters** `aud`; it cannot add one. `resource` is not supported. The realm produces `aud == ["remediation-api"]` exactly | [verified] keycloak tag 26.8.2, `services/src/main/java/org/keycloak/protocol/oidc/tokenexchange/AbstractTokenExchangeProvider.java` and `StandardTokenExchangeProvider.java`, `docs/guides/securing-apps/token-exchange.adoc`. [verified by run] `smoke.sh` in run 46263594900: `aud == ["remediation-api"]`, same `sub`, `azp=remediation-mcp-server`, no `act` claim, no `resource_access`, a wrong secret gives 401, an audience that is not granted (`frontend`) gives 400, an `other-app` token gives 403. In the same token Keycloak serializes a single `aud` as a **string**, and the server accepts it |
 | Lifetime | The exchanged token cannot outlive the subject token (cap on `exp`, since 26.8.2); the realm gives access tokens 300 s | [verified] keycloak tag 26.8.2, `docs/documentation/upgrading/topics/changes/changes-26_8_2.adoc`. [verified by run] `smoke.sh`: lifetime 300 s and exchanged `exp` ≤ subject `exp` |
 | Cache | None. Each call is one exchange. A bounded cache (key: `sub` and audience, TTL below `exp`) is an evolution | Design decision. Spring's default in-memory authorized-client service has no eviction ([verified] in the source at spring-security tag 7.2.0, `InMemoryOAuth2AuthorizedClientService`: a `ConcurrentHashMap` without eviction) |
 | Failure of the exchange | `400`, `401`, `403`, `503` or a timeout means **zero** request to the third party and the closed outcome `UPSTREAM_UNAVAILABLE`. No `client_credentials`, no `OAuth2ClientHttpRequestInterceptor` | [verified] the interceptor sends an anonymous request when the manager returns no token (spring-security tag 7.2.0, `oauth2/oauth2-client/src/main/java/org/springframework/security/oauth2/client/web/client/OAuth2ClientHttpRequestInterceptor.java`, `authorizeClient`) |
 | Identity consistency | The outbound adapter re-reads the JWT from `SecurityContextHolder` (same thread: the server is `SYNC` and runs tools on the request thread) and fails closed if it is missing or if its `sub` differs from `caller.subject()` | [verified by run] `SecurityContextHolder` works in a `@McpTool` method with Boot 4.2.0, Spring AI 2.1.0, `type: SYNC` (research PoC). Not valid for `ASYNC` |
 | Protocol of the outgoing calls | HTTP/1.1 is forced on the client of the exchange and on the client of the third party (redirects off, timeouts `PT2S` connect and `PT5S` read by default) | [verified by run] `FirstRequestWithBodyIT` (see 8.8). Not a Spring or Keycloak fact: a behaviour of the JDK `HttpClient` against WireMock/Jetty |
-| Protected resource metadata | `401` carries `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource"` (RFC 9728, a MUST in the MCP specification). The metadata endpoint is **served by Spring Security 7.2** (`OAuth2ProtectedResourceMetadataFilter`, added by `oauth2ResourceServer`), so no controller exists. Two settings were needed: `tls_client_certificate_bound_access_tokens` is `true` by default and is set to `false`, and a duplicated `bearerMethod("header")` was removed. `resource` is the root of the host (derived from the request), not `/mcp`; `authorization_servers` holds the issuer | [verified by run] `ResourceServerSecurityIT.should_point_to_the_protected_resource_metadata_when_the_answer_is_401` and `should_serve_the_protected_resource_metadata_without_authentication` (green locally and in run 46261616816), and `curl` on the real jar (author) |
+| Protected resource metadata | `401` carries `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource"` (RFC 9728, a MUST in the MCP specification). The metadata endpoint is **served by Spring Security 7.2** (`OAuth2ProtectedResourceMetadataFilter`, added by `oauth2ResourceServer`), so no controller exists. Two settings were needed: `tls_client_certificate_bound_access_tokens` is `true` by default and is set to `false`, and a duplicated `bearerMethod("header")` was removed. `resource` is the root of the host (derived from the request), not `/mcp`; `authorization_servers` holds the issuer | [verified by run] `ResourceServerSecurityIT.should_point_to_the_protected_resource_metadata_when_the_answer_is_401` and `should_serve_the_protected_resource_metadata_without_authentication` (green locally and in run 46263594900), `app-smoke.py` against the container in the same run (401 with `resource_metadata`, and `/.well-known/oauth-protected-resource` answering 200 with `authorization_servers == [http://localhost:8180/realms/remediation]`), and `curl` on the real jar (author) |
 
 The MCP specification does not mention token exchange. It says the upstream token is "a separate token, issued
 by the upstream authorization server", so an exchange against Keycloak is consistent with it, but it is **not
@@ -488,8 +490,8 @@ closed `DENIED` outcome instead.
 The realm gives the token of `frontend` an audience mapper for `remediation-mcp-server` and the roles in that
 claim, with `fullScopeAllowed=false` and explicit role scope mappings. Keycloak 26.8.2 really puts the roles at
 `resource_access.remediation-mcp-server.roles` in these access tokens [verified by run]: `smoke.sh` in run
-46261616816 (`[operator]` for alice, `[viewer]` for bob, no other client in `resource_access`), and
-`RealmTokenExchangeIT` (8 of 8) and `RemediationWithKeycloakIT` (alice `operator` accepted, bob `viewer` `DENIED`
+46263594900 (`[operator]` for alice, `[viewer]` for bob, no other client in `resource_access`), and
+`RealmTokenExchangeIT` (9 of 9) and `RemediationWithKeycloakIT` (7 of 7; alice `operator` accepted, bob `viewer` `DENIED`
 with no third-party call) passed in the same run.
 
 The **exchanged** token T2 carries no role: `resource_access` is absent, which `smoke.sh` checked. The explanation
@@ -562,7 +564,7 @@ On the server side, dry-run, policy and cooldown are the only protections.
   documentation links to 2025-11-25; its compatibility with 2026-07-28 is **unknown**. The server defaults to
   `protocol: STREAMABLE`. `ModernProtocolIT` (`protocol: MODERN`, 3 tests: 401 with the resource metadata, 401 for
   `aud=remediation-api`, a tool run for the user with `DENIED` for a viewer) is green, locally and in run
-  46261616816, with a **fake** Keycloak only; it is not `@Disabled`. `mcp-server-security` does not mention `MODERN`.
+  46263594900, with a **fake** Keycloak only; it is not `@Disabled`. `mcp-server-security` does not mention `MODERN`.
   `STATELESS` with security is unverified.
 - **A leaked T1 is replayable until it expires.** Header-only, exclusive audience, `azp` allowlist, mandatory `exp` and
   300 s lifetime reduce the window to at most 300 s. They do not close it: there is no DPoP or other sender-constrained
@@ -589,7 +591,7 @@ On the server side, dry-run, policy and cooldown are the only protections.
 - **Loggers.** Never put `io.modelcontextprotocol`, `org.springframework.ai.mcp` or `org.springframework.web.client` at
   DEBUG or TRACE, and never set `-Djdk.httpclient.HttpClient.log`, in production (see 8.6). The MCP SDK's own error text for
   an unknown tool name may echo that name (the model's own input back to the model): not verified, low risk.
-- **HTTP/1.1 and h2c.** The JDK `HttpClient` tries an h2c upgrade on a cleartext connection. In run 46261616816,
+- **HTTP/1.1 and h2c.** The JDK `HttpClient` tries an h2c upgrade on a cleartext connection. In run 46261616816 (commit 51bc774),
   `RemediationWithKeycloakIT.should_scale_and_read_the_status_when_alice_is_an_operator` failed with
   `UPSTREAM_UNAVAILABLE` (line 154, the first call of the test): a POST **with a body** as the first request on a fresh
   connection is rejected by WireMock/Jetty with `Received RST_STREAM: Protocol error`. Evidence (the author's isolated
@@ -600,23 +602,29 @@ On the server side, dry-run, policy and cooldown are the only protections.
   earlier request without a body (a status read) always opened the connection first, so **the order of the tests hid
   the problem**; in CI `scale_service` was the first request of its context. The behaviour matches the WireMock issues
   #2637 and #3577 recorded in the project's testing guidance (not re-read here). Whether a real, non-WireMock third
-  party would behave the same way is **not established**. The fix is verified locally; TODO-INTEGRATION: confirm it in
-  the CI run of commit 005988e (`RemediationWithKeycloakIT` 7 of 7).
+  party would behave the same way is **not established**. The fix (commit 005988e) is verified locally and in CI: in run 46263594900 `FirstRequestWithBodyIT` and
+  `RemediationWithKeycloakIT` (7 of 7, `scale_service` included) are green.
 - **`typ`.** Spring's default `JwtTypeValidator` accepts a `typ` **header** equal to `JWT` or absent.
   `RealmTokenExchangeIT.should_issue_the_user_token_with_the_server_audience_and_the_client_roles_when_alice_logs_in`
-  asserts exactly that on a real Keycloak token (`header.getType()` is `null` or `JWT`) and passed in run 46261616816;
+  asserts exactly that on a real Keycloak token (`header.getType()` is `null` or `JWT`) and passed in runs 46261616816 and 46263594900;
   the end-to-end tests that passed in the same run also had the server validate real tokens. The test does not record
   which of the two values is used. Not to be confused with the `typ=Bearer` claim in the **payload** of the token,
   printed by `smoke.sh`, which is a different thing.
 - **The realm and the image.** The realm import (with `${MCP_CLIENT_SECRET}` substituted), the token endpoint, the
-  exchange, the claims and the refusals were exercised against a real Keycloak 26.8.2 in run 46261616816 (`smoke.sh`,
-  34 checks). That Keycloak came from `quay.io/keycloak/keycloak:26.8.2`, which Compose pulled in that run; the
-  `mcp-server` job of that run passed no override, so Testcontainers used the module's default, the same tag. The
+  exchange, the claims and the refusals were exercised against a real Keycloak 26.8.2 in run 46263594900 (`smoke.sh`,
+  37 checks, 0 failed). That Keycloak came from `quay.io/keycloak/keycloak:26.8.2`, which Compose pulled in that run; the
+  `mcp-server` job of that run passed no override (`KEYCLOAK_IMAGE` empty), so Testcontainers used the module's default, the same tag.
+  A previous run, 46263139257, shows the Testcontainers container line `tc.quay.io/keycloak/keycloak:26.8.2`. In that run Keycloak did not
+  start: the `rogue-app` description was 275 characters and Keycloak's column holds 255 (`Value too long for column "DESCRIPTION CHARACTER VARYING(255)"`).
+  The realm description was shortened and `validate-realm.py` now checks every description against 255 characters. The
   Docker Hub fallback `docker.io/keycloak/keycloak:26.8.2` was not tried.
-- **Containers.** The module's image (`mcp-server-docker`) and the Compose profile `app` (`mcp-server-app-smoke`) are
-  written; TODO-INTEGRATION: not confirmed until the CI run of commit 005988e is read. The Docker build context excludes
-  `local/`, while the module's `testResources` copy the realm from `../local/keycloak/realm`; that Maven ignores a
-  missing resource directory during the image build is **unverified** and the CI build will show it.
+- **Containers.** In run 46263594900 the module's image was built (`mcp-server-docker`) and the Compose profile `app` ran the
+  server from that Dockerfile (`mcp-server-app-smoke`, 21 checks, 0 failed: see the start of section 8). The Docker build context excludes `local/`
+  while the module's `testResources` copy the realm from `../local/keycloak/realm`; the image build (`-DskipTests package`) still succeeded.
+  What was **not** run: the container with `REMEDIATION_DRY_RUN=false`, any other target than the WireMock fake, and any load.
+- **Protocol version seen in the container.** `app-smoke.py` proposes `2025-06-18` in `initialize`; the server answered `2025-06-18`
+  (log line `negotiated protocol version: 2025-06-18`), with `protocol: STREAMABLE`. That is what the log shows, not a list of the
+  versions the server supports.
 - **`mcp-server-security` 0.1.14 is not used.** It is a 0.x community module that Spring AI's documentation calls
   "work in progress ... not endorsed yet", built against Boot 4.1 and Security 7.1. It worked with Boot 4.2 in a research
   PoC, but Spring Security 7.2 with an `azp` validator and the metadata filter covers what is needed.
@@ -626,7 +634,7 @@ On the server side, dry-run, policy and cooldown are the only protections.
 - **Spring Boot 4.2 deprecations.** `spring-ai-starter-mcp-server-webmvc` brings the deprecated `spring-boot-starter-web`.
   The module's `pom.xml` excludes it and uses `spring-boot-starter-webmvc`; [verified by run] the build, the 131 unit
   tests and 90 integration tests pass with that exclusion (local run on JDK 25), and the job `mcp-server` of run
-  46261616816 built and ran the same module.
+  46263594900 built and ran the same module (131 and 90 tests, 0 failures).
 - **A dependency pin.** `com.networknt:json-schema-validator` is pinned to 3.0.8, the version the MCP SDK 2.2.0 declares:
   WireMock 3.13.2 brings 1.5.9, which wins by proximity and made the MCP server fail at start-up in tests with
   `NoClassDefFoundError com.networknt.schema.dialect.Dialects`. Dependabot ignores that package for the module.
