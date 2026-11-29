@@ -113,6 +113,13 @@ class RemediationWithKeycloakIT {
         }
     }
 
+    /** A tool call with this token: the MODERN client connects lazily, so the 401 comes with the first call. */
+    private void callWith(String token) {
+        try (var mcp = McpTestClient.connect(port, token)) {
+            mcp.call("get_service_status", Map.of("service", "shop-api"));
+        }
+    }
+
     @Test
     void should_restart_with_a_token_of_the_target_audience_only_when_alice_is_an_operator(CapturedOutput output) throws Exception {
         // Arrange
@@ -210,7 +217,7 @@ class RemediationWithKeycloakIT {
             .exchange()
             .expectStatus()
             .isUnauthorized();
-        assertThatThrownBy(() -> McpTestClient.connect(port, other)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> callWith(other)).isInstanceOf(RuntimeException.class);
         target.verify(0, anyRequestedFor(anyUrl()));
     }
 
@@ -254,7 +261,7 @@ class RemediationWithKeycloakIT {
             .exchange()
             .expectStatus()
             .isUnauthorized();
-        assertThatThrownBy(() -> McpTestClient.connect(port, rogue)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> callWith(rogue)).isInstanceOf(RuntimeException.class);
         target.verify(0, anyRequestedFor(anyUrl()));
     }
 }

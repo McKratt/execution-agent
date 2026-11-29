@@ -269,13 +269,14 @@ class RemediationFlowIT extends AbstractToolFlowIT {
     }
 
     @Test
-    void should_give_the_rights_of_the_current_token_when_a_session_is_reused_by_another_user() {
-        // Arrange: ONE MCP session (one Mcp-Session-Id), the token changes between calls
+    void should_give_the_rights_of_the_current_token_when_the_token_changes_between_calls_of_one_client() {
+        // Arrange: ONE client, the token changes between calls. There is no session to reuse in MODERN: the server
+        // issues no Mcp-Session-Id and the client never sends initialize (proven in ModernProtocolIT); the session
+        // case of the fallback protocol is replayed in StreamableFallbackIT.
         var operator = operatorToken();
         var viewer = viewerToken();
         var current = new java.util.concurrent.atomic.AtomicReference<>(operator);
         try (var client = ch.poc.remediation.support.McpTestClient.connect(port, current::get)) {
-            assertThat(client.initializeRequests()).isEqualTo(1);
             // Act + Assert
             assertThat(client.call("restart_service", Map.of("service", "shop-api")).outcome()).isEqualTo("DRY_RUN");
             current.set(viewer);
@@ -283,8 +284,7 @@ class RemediationFlowIT extends AbstractToolFlowIT {
             current.set(operator);
             assertThat(client.call("clear_service_cache", Map.of("service", "billing-api")).outcome())
                 .isEqualTo("DRY_RUN");
-            // the same MCP session served the three calls: the client initialized once and never reconnected
-            assertThat(client.initializeRequests()).as("initialize requests of the one session").isEqualTo(1);
+            assertThat(client.initializeRequests()).as("no initialize in MODERN").isZero();
         }
     }
 

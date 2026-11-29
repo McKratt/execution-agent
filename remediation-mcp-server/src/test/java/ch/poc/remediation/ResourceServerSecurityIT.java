@@ -32,9 +32,10 @@ import org.wiremock.spring.InjectWireMock;
 @IntegrationTest
 class ResourceServerSecurityIT {
 
-    private static final String INITIALIZE = """
-            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",\
-            "capabilities":{},"clientInfo":{"name":"it","version":"1"}%s}}""";
+    /** A MODERN request (MCP 2026-07-28): no initialize, the protocol version and capabilities travel in _meta. */
+    private static final String DISCOVER = """
+            {"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{\
+            "io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}%s}}}""";
 
     @InjectWireMock(IntegrationTest.IDP)
     WireMockServer idp;
@@ -58,8 +59,10 @@ class ResourceServerSecurityIT {
             .uri("/mcp")
             .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
             .header(HttpHeaders.ACCEPT, "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2026-07-28")
+            .header("Mcp-Method", "server/discover")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(INITIALIZE.formatted(""))
+            .body(DISCOVER.formatted(""))
             .exchange()
             .returnResult()
             .getStatus()
@@ -128,8 +131,10 @@ class ResourceServerSecurityIT {
         client.post()
             .uri("/mcp")
             .header(HttpHeaders.ACCEPT, "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2026-07-28")
+            .header("Mcp-Method", "server/discover")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(INITIALIZE.formatted(""))
+            .body(DISCOVER.formatted(""))
             .exchange()
             .expectStatus()
             .isUnauthorized();
@@ -141,8 +146,10 @@ class ResourceServerSecurityIT {
             .uri("/mcp")
             .header(HttpHeaders.AUTHORIZATION, "Basic " + tokens.valid("alice", "operator"))
             .header(HttpHeaders.ACCEPT, "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2026-07-28")
+            .header("Mcp-Method", "server/discover")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(INITIALIZE.formatted(""))
+            .body(DISCOVER.formatted(""))
             .exchange()
             .expectStatus()
             .isUnauthorized();
@@ -153,8 +160,10 @@ class ResourceServerSecurityIT {
         client.post()
             .uri("/mcp?access_token=" + tokens.valid("alice", "operator"))
             .header(HttpHeaders.ACCEPT, "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2026-07-28")
+            .header("Mcp-Method", "server/discover")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(INITIALIZE.formatted(""))
+            .body(DISCOVER.formatted(""))
             .exchange()
             .expectStatus()
             .isUnauthorized();
@@ -173,13 +182,15 @@ class ResourceServerSecurityIT {
 
     @Test
     void should_answer_401_when_the_valid_token_is_only_in_the_meta_of_the_request() {
-        var meta = ",\"_meta\":{\"authorization\":\"Bearer %s\",\"token\":\"%s\"}"
+        var meta = ",\"authorization\":\"Bearer %s\",\"token\":\"%s\""
             .formatted(tokens.valid("alice", "operator"), tokens.valid("alice", "operator"));
         client.post()
             .uri("/mcp")
             .header(HttpHeaders.ACCEPT, "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2026-07-28")
+            .header("Mcp-Method", "server/discover")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(INITIALIZE.formatted(meta))
+            .body(DISCOVER.formatted(meta))
             .exchange()
             .expectStatus()
             .isUnauthorized();
@@ -190,7 +201,7 @@ class ResourceServerSecurityIT {
         client.post()
             .uri("/mcp")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(INITIALIZE.formatted(""))
+            .body(DISCOVER.formatted(""))
             .exchange()
             .expectStatus()
             .isUnauthorized()
@@ -234,8 +245,10 @@ class ResourceServerSecurityIT {
             .uri("/mcp")
             .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokens.valid("alice", "operator"))
             .header(HttpHeaders.ACCEPT, "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2026-07-28")
+            .header("Mcp-Method", "server/discover")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(INITIALIZE.formatted(""))
+            .body(DISCOVER.formatted(""))
             .exchange()
             .expectHeader()
             .doesNotExist(HttpHeaders.SET_COOKIE);
