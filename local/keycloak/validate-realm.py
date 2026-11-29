@@ -40,6 +40,23 @@ def main():
     realm = json.loads(REALM_FILE.read_text(encoding="utf-8"))
     raw = REALM_FILE.read_text(encoding="utf-8")
 
+    # Keycloak stores descriptions in VARCHAR(255) columns: a longer one makes the whole import fail and
+    # Keycloak does not start (seen in CI, run 46263139257: "Value too long for column DESCRIPTION
+    # CHARACTER VARYING(255)"). The limit comes from that error for clients; applied to every description
+    # as a conservative bound.
+    def descriptions(node, path="realm"):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "description" and isinstance(value, str):
+                    yield path, value
+                yield from descriptions(value, f"{path}.{key}")
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                yield from descriptions(value, f"{path}[{index}]")
+
+    for where, text in descriptions(realm):
+        check(len(text) <= 255, f"{where}: description is {len(text)} characters, Keycloak accepts at most 255")
+
     check(realm.get("realm") == "remediation", "realm name must be 'remediation'")
     check(realm.get("accessTokenLifespan") == 300, "accessTokenLifespan must be 300")
     check("clientScopes" not in realm,
