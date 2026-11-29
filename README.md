@@ -515,10 +515,12 @@ NetworkPolicy, using the `prometheus.io/*` annotations or a `ServiceMonitor`.
 >
 > - **Locally, JDK 25**, by the author in a sandbox without Docker:
 >   `./mvnw -B -f remediation-mcp-server/pom.xml clean verify` gave 131 unit tests (Surefire) and
->   90 integration tests (Failsafe), 0 failures, 16 skipped. The 16 skipped are the two classes that
->   need a real Keycloak (`RealmTokenExchangeIT`, `RemediationWithKeycloakIT`).
+>   110 integration tests (Failsafe), 0 failures, 16 skipped, with the revision-2026-07-28 default described
+>   below. The 16 skipped are the two classes that need a real Keycloak (`RealmTokenExchangeIT`,
+>   `RemediationWithKeycloakIT`).
 > - **GitHub Actions, [run 46263594900](https://github.com/McKratt/execution-agent/actions/runs/46263594900)**
->   (commit 1f1e94d, started by hand with `workflow_dispatch`): all 6 jobs green. In `mcp-server`, the
+>   (commit 1f1e94d, started by hand with `workflow_dispatch`; at that commit the server still defaulted to
+>   `STREAMABLE`): all 6 jobs green. In `mcp-server`, the
 >   Surefire run (131 tests) and the Failsafe run (90 tests) had 0 failures and **0 skipped**, among them
 >   `RealmTokenExchangeIT` (9 of 9) and `RemediationWithKeycloakIT` (7 of 7) against a real Keycloak 26.8.2
 >   started by Testcontainers. `keycloak-realm-smoke` ran 37 checks of `local/keycloak/smoke.sh`, 0 failed.
@@ -548,6 +550,51 @@ good for the third-party service.
 The diagram is in French, like the user who asked for it. It is
 [`docs/architecture-mcp-remediation.svg`](docs/architecture-mcp-remediation.svg) and follows the
 light or dark theme of the viewer.
+
+### Choosing the protocol (read this before connecting a host)
+
+By explicit choice of the user, the server speaks **by default the MCP revision 2026-07-28 (Spring AI
+`protocol: MODERN`)**. The previous protocol is a one-line switch:
+
+| `REMEDIATION_MCP_PROTOCOL` | Spring AI protocol | What the server speaks | Host requirement |
+|---|---|---|---|
+| unset or `MODERN` (default) | `MODERN` | revision 2026-07-28: no `initialize`, no `Mcp-Session-Id`, one HTTP `POST /mcp` per message | the host must speak revision 2026-07-28 |
+| `STREAMABLE` | `STREAMABLE` | the earlier Streamable HTTP with sessions (`initialize`, `Mcp-Session-Id`) | a host of an earlier revision |
+
+The server runs **one protocol at a time** (set the variable, restart). It is **not dual-era**: with the default,
+a classic `initialize` request is refused (HTTP 400, JSON-RPC error `-32022`, "Unsupported protocol version ...:
+this server does not support the initialize handshake; supported protocol versions: 2026-07-28"). A host that
+only speaks an earlier revision therefore cannot use the default and needs `REMEDIATION_MCP_PROTOCOL=STREAMABLE`; the
+symmetric case holds too (a 2026-07-28 client against the `STREAMABLE` fallback fails). Both facts are covered by tests
+(`ModernProtocolIT`, `StreamableFallbackIT`), run locally.
+
+**What this means for hosts: whether a real host speaks revision 2026-07-28 is not known here, and nothing was tried
+with a real model platform.** The Anthropic MCP connector documentation links to revision 2025-11-25; whether the
+connector accepts a server on 2026-07-28 is **unknown** (not verified). Check the host first, and use the
+`STREAMABLE` fallback if it does not. The Spring AI 2.1.0 MCP **client** can speak the 2026-07-28 revision (the reference-host
+test below uses it).
+
+On the wire (captured from a real exchange of the SDK's client by `ModernProtocolIT`): each request carries
+`Authorization: Bearer <JWT>`, `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method: <method>` and, for `tools/call`,
+`Mcp-Name: <tool>`; the body carries `params._meta` with `io.modelcontextprotocol/protocolVersion` and
+`io.modelcontextprotocol/clientCapabilities`. `server/discover` answers `supportedVersions == ["2026-07-28"]`; the replies
+seen were `application/json`. A missing header or a mismatch gives 400 (`-32020`), missing `params` 400 (`-32602`),
+an unknown method 404 (`-32601`), a body over 64 KB 413. A tool result is JSON text in `result.content[0].text`.
+
+```bash
+# server/discover against the default protocol (shape taken from the captured exchange; this curl was not run as such)
+curl -s -X POST http://localhost:8081/mcp \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","method":"server/discover","id":1,"params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+Without a token, `server/discover` gets 401 with `WWW-Authenticate: Bearer resource_metadata=...`, like any other request.
+Two consequences of the default: there is **no MCP session**, so the session cap of 1000 and the host-side session-close trap
+described below do not exist (they stay true with the `STREAMABLE` fallback); and the server sets
+`subscriptions: false` (no long-lived server-to-client stream, which would also hold the graceful shutdown) and
+`max-request-size: 64KB`.
 
 ### What it does
 
@@ -619,13 +666,11 @@ be read). What is **not verified**, and what the server cannot guarantee:
 
 - that the platform sends this token in the `Authorization` header;
 - that the model never sees it, and that it is not logged;
-- that the connector works with a server on the MCP revision 2026-07-28. The connector
-  documentation links to revision 2025-11-25. The server therefore runs the Streamable HTTP
-  protocol with sessions by default (`spring.ai.mcp.server.protocol: STREAMABLE`). Spring AI's `MODERN`
-  protocol (revision 2026-07-28) is covered by `ModernProtocolIT` (3 tests: 401 with the resource
-  metadata, 401 for a token of the wrong audience, a tool run for the user and `DENIED` for a viewer),
-  which was green locally and in the job `mcp-server` of run 46263594900. It uses the **fake** Keycloak
-  only, and no real host was tried with it. The default is not changed.
+- that the connector works with a server on the MCP revision 2026-07-28 (the default of this server, see
+  "Choosing the protocol"). The connector documentation links to revision 2025-11-25, and the server is **not**
+  dual-era: with the default it refuses a classic `initialize`. Whether the connector speaks 2026-07-28 is **unknown**;
+  if it does not, set `REMEDIATION_MCP_PROTOCOL=STREAMABLE`. `ModernProtocolIT` (12 tests) and `StreamableFallbackIT`
+  (10 tests) cover the two protocols with the **fake** Keycloak, locally; no real host was tried with either.
 - Data exchanged through the connector is retained under Anthropic's standard policy: "The MCP
   connector is not covered by ZDR arrangements" (same page). Bedrock/AgentCore: **not verified**.
 
@@ -643,22 +688,27 @@ Spring AI, the MCP client reads the current user's token on the calling thread
 writes `Authorization: Bearer <JWT>`. A research PoC ran this with one shared client used with two
 different users, and each identity reached the server (a research PoC test, `ClientIT`, kept outside
 this repository; see [`docs/API-NOTES.md`](docs/API-NOTES.md), section 10.4). In this repository,
-`ReferenceHostIT` (2 tests, green locally and in run 46263594900) uses a scripted `ChatModel` that
-emits a `tool_call`, a real MCP client that adds the Bearer from the user's context, and checks that the
-JWT is in the header, and appears neither in the prompts nor in the `_meta` of the request. Traps:
+`ReferenceHostIT` (3 tests, green locally; its earlier 2-test version, on the session-based client, was green in run
+46263594900) uses a scripted `ChatModel` that emits a `tool_call`, the Spring AI 2.1.0 MCP client speaking the 2026-07-28
+revision (`SyncModernMcpToolCallbackProvider`), which adds the Bearer read from a `ThreadLocal` by the `transportContextProvider`, and checks that the
+JWT is in the header, and appears neither in the prompts nor in the body of the MCP requests (so not in `_meta`). A negative
+control shows that `noOp()` is what keeps a `ToolContext` entry (`tenant`) out: with `defaultConverter()` it does go into the body. Not proven: the
+client auto-configuration `spring.ai.mcp.client.streamable-http.connections.<n>.protocol=MODERN` (the client starter is not a dependency of the
+module; only the programmatic classes are tested), and any real host. Traps:
 
 - Spring AI copies the whole `ToolContext` into the MCP `_meta` of the `tools/call` request by
   default (verified by a research run). **Never put the token in a `ToolContext`.** Register
   `ToolContextToMcpMetaConverter.noOp()` on the client; `ReferenceHostIT` does so.
 - `spring.ai.mcp.client.initialized` defaults to `true`, so the client calls `initialize` at start-up
-  without any user and fails against a protected server (401).
-- **End of session.** The client's `DELETE` that closes the MCP session is not sent on the calling thread
+  without any user and fails against a protected server (401). (This concerns the earlier, session-based client;
+  against the default protocol there is no `initialize`.)
+- **End of session (only with the `STREAMABLE` fallback).** The client's `DELETE` that closes the MCP session is not sent on the calling thread
   (the `transportContextProvider` is not consulted for it). A host that reads the token from a
   `ThreadLocal` therefore sends that `DELETE` without a token and leaves the session and its stream open.
   The server's graceful shutdown then waits for it, up to `spring.lifecycle.timeout-per-shutdown-phase`
   (30 s); the author saw this in a test run (`tomcat-shutdown ... awaitInactiveOrAborted`). Fix on the
   host side: for the closing request, fall back to the token remembered for the session
-  (what `ReferenceHostIT` does).
+  (what `ReferenceHostIT` did with that client). With the default protocol there is no session and no `DELETE`.
 
 **(b) A JWT passed as a tool argument is REFUSED.** A tool argument is written by the model. The
 token would sit in the model's context, in the transcript, in the tool-call logs and within reach of a
@@ -684,7 +734,8 @@ the MCP transport context or from the tool arguments, and there is no tool that 
 checks that a valid token placed only in `_meta` gives 401 (the 27 tests of that class passed in run
 46263594900). If a misbehaving host sends a valid header **and** a JWT in an argument, the request is
 authenticated and the **MCP SDK itself** would print the whole JSON-RPC message, arguments included, when
-`io.modelcontextprotocol` is at DEBUG (observed by the author, `NoTokenLeakIT`). That is why the server
+`io.modelcontextprotocol` is at DEBUG (observed by the author, `NoTokenLeakIT`; the logger that prints it is
+`io.modelcontextprotocol.modern.JsonRpc` with the default protocol, `io.modelcontextprotocol.spec.McpSchema` with `STREAMABLE`). That is why the server
 pins that logger and two others at INFO (see the security model below). (The MCP 2026-07-28 header
 feature `x-mcp-header` must not be used with a secret either.)
 
@@ -762,8 +813,8 @@ stay reserved for the agent and its demo.
    **payload** is `Bearer`; that is not the `typ` of the JOSE header that Spring's `JwtTypeValidator`
    checks (see the limitations).
 
-4. **Call the server with any MCP client** that can set a header, at `http://localhost:8081/mcp`
-   with `Authorization: Bearer $TOKEN`. Without a token the server answers `401` with
+4. **Call the server with an MCP client that speaks the 2026-07-28 revision** (or, with `REMEDIATION_MCP_PROTOCOL=STREAMABLE`,
+   an earlier one) and can set a header, at `http://localhost:8081/mcp` with `Authorization: Bearer $TOKEN`. Without a token the server answers `401` with
    `WWW-Authenticate: Bearer resource_metadata="http://<host>/.well-known/oauth-protected-resource"`
    (RFC 9728). The metadata is served by Spring Security 7.2 itself
    (`OAuth2ProtectedResourceMetadataFilter`): `GET /.well-known/oauth-protected-resource` answers 200 with
@@ -780,16 +831,17 @@ stay reserved for the agent and its demo.
    python3 -I app-smoke.py        # real MCP exchange against that container (standard library only)
    ```
 
-   Not run by the author (no Docker); run by the CI job `mcp-server-app-smoke` in run 46263594900 (21 checks,
-   0 failed). Against the container, with a real Keycloak and the fake third party, that script saw: health `UP`;
-   `POST /mcp` without a token answered 401 with `resource_metadata`; the protected resource metadata answered 200;
-   the tokens of `other-app` and of `rogue-app` (right audience, wrong `azp`) answered 401; for alice,
-   `initialize`, `tools/list` (the four tools), `get_service_status` (`DONE`, `RUNNING`, 3 replicas for `shop-api`),
-   `restart_service` (`DRY_RUN`) and an unmanaged service (`UNKNOWN_SERVICE`); for bob, a read (`DONE`) and a
-   restart (`DENIED`); and no JWT-like string and no client secret in any response. The script proposes
-   `2025-06-18` in `initialize` and the server answered `2025-06-18` (log line `negotiated protocol version:
-   2025-06-18`, server running with `protocol: STREAMABLE`). That is what the log shows; it does not list the
-   versions the server supports.
+   Not run by the author (no Docker). `app-smoke.py` now speaks the 2026-07-28 revision: no `initialize` and no session,
+   the `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers, a `server/discover` check
+   (`supportedVersions` contains `2026-07-28`) and a check that no response carries `Mcp-Session-Id`. The author ran that
+   version only against the real jar with a throw-away fake Keycloak and fake third party, in a sandbox: 22 checks passed. Its run
+   in CI against the container is reported in the CI section below. For reference, the **previous** version of the script,
+   with the then-default `STREAMABLE` protocol, ran in the CI job `mcp-server-app-smoke` of run 46263594900 (21 checks, 0 failed):
+   health `UP`; `POST /mcp` without a token 401 with `resource_metadata`; the protected resource metadata 200; the tokens of
+   `other-app` and of `rogue-app` (right audience, wrong `azp`) 401; for alice, `initialize`, `tools/list` (four tools),
+   `get_service_status` (`DONE`, `RUNNING`, 3 replicas for `shop-api`), `restart_service` (`DRY_RUN`), an unmanaged service
+   (`UNKNOWN_SERVICE`); for bob, a read (`DONE`) and a restart (`DENIED`); no JWT-like string and no client secret in any
+   response. That script proposed `2025-06-18` in `initialize` and the server answered `2025-06-18`.
 
 ### Configuration reference (`remediation-mcp-server/src/main/resources/application.yaml`)
 
@@ -815,17 +867,21 @@ All configuration is YAML. The environment variables below are the placeholders 
 | `spring.security.oauth2.resourceserver.jwt.issuer-uri` | `KEYCLOAK_ISSUER_URI` | `http://localhost:8180/realms/remediation` | Expected `iss` (strict equality) |
 | `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | `KEYCLOAK_JWK_SET_URI` | empty | Where the signing keys are fetched. Empty: OIDC discovery from the issuer |
 | `spring.security.oauth2.resourceserver.jwt.audiences` | none | `remediation-mcp-server` | Expected `aud` (at least one match) |
-| `spring.ai.mcp.server.protocol` | none | `STREAMABLE` | Pinned. `MODERN` (revision 2026-07-28) is only tested with a fake Keycloak |
+| `spring.ai.mcp.server.protocol` | `REMEDIATION_MCP_PROTOCOL` | `MODERN` | Revision 2026-07-28, no session. `STREAMABLE` selects the earlier protocol with sessions (host of an earlier revision). Not dual-era: see "Choosing the protocol" |
 | `spring.ai.mcp.server.type` | none | `SYNC` | Pinned: the tools run on the request thread, where the security context is available |
-| `spring.ai.mcp.server.streamable-http.mcp-endpoint` | none | `/mcp` | MCP endpoint |
+| `spring.ai.mcp.server.modern.mcp-endpoint` / `streamable-http.mcp-endpoint` | none | `/mcp` | MCP endpoint (the settings of the protocol not in use are ignored by Spring AI) |
+| `spring.ai.mcp.server.modern.subscriptions` | none | `false` | No server-to-client `subscriptions/listen` stream (Spring AI's default is `true`): the server never notifies a change, and an open stream would hold the graceful shutdown |
+| `spring.ai.mcp.server.modern.max-request-size` | none | `64KB` | Larger request bodies get 413 (Spring AI's default is 16 MB) |
 | `spring.ai.mcp.server.tool-callback-converter` | none | `false` | Do not publish other Spring AI tool beans as MCP tools (there are none) |
 | `logging.level.io.modelcontextprotocol` / `org.springframework.ai.mcp` / `org.springframework.web.client` | none | `INFO` | **Pinned on purpose. Never lower them**: see the security model |
 | `management.endpoints.web.exposure.include` | none | `health` | Only the health endpoint |
 | `server.port` | `SERVER_PORT` | `8081` | |
 | `server.shutdown` | none | `graceful` | `spring.lifecycle.timeout-per-shutdown-phase` is `30s` |
 
-Two values are constants in code, not properties: an idle MCP session is dropped after 15 minutes, and
-the number of open sessions is capped at **1000 for the whole server** (not per user).
+Two values are constants in code, not properties, and apply **only to the `STREAMABLE` fallback** (the default protocol
+has no session): an idle MCP session is dropped after 15 minutes, and the number of open sessions is capped at
+**1000 for the whole server** (not per user). The MODERN request-state key (`request-state-secret`) is not set, so each
+instance uses a random one; that is acceptable here because the multi-round-trip feature it protects is not used and there is one instance.
 
 The incoming JWT is validated for its signature (JWKS), `iss`, `aud`, a **mandatory** `exp` and
 `azp`. The mandatory `exp` and the `azp` allowlist need code: by default Spring Security accepts a JWT that
@@ -904,8 +960,9 @@ invocations" (`server/tools.mdx`); that is a client-side SHOULD, not a server gu
 ./mvnw -B -f remediation-mcp-server/pom.xml test            # unit tests only
 ```
 
-Results of the author's last local run (JDK 25, no Docker): 131 unit tests and 90 integration tests,
-0 failures, 16 skipped (below). In CI (run 46263594900, with Docker): the same 131 and 90, 0 skipped. From the repository root, Maven finds the wrapper's `.mvn` directory with
+Results of the author's last local run (JDK 25, no Docker, default protocol MODERN): 131 unit tests and 110
+integration tests, 0 failures, 16 skipped (below). The grep for a JWT-like string over its 28 test-output files found
+nothing. In CI at the earlier commit 1f1e94d (run 46263594900, with Docker, protocol `STREAMABLE` then): 131 and 90, 0 skipped. From the repository root, Maven finds the wrapper's `.mvn` directory with
 `-f`: the job `mcp-server` of run 46263594900 ran exactly this command.
 
 - `*Test` classes (Surefire) cover the domain (`ServiceName`, `Caller`, `RemediationPolicy`), the application
@@ -921,16 +978,23 @@ Results of the author's last local run (JDK 25, no Docker): 131 unit tests and 9
   prove that the incoming token never reaches the third party (the third party's header equals the fake
   `/token` answer and no request carries T1), the exchange form (no `scope`, Basic authentication, `audience`),
   zero third-party request when the exchange fails (9 variants), dry-run, a 302 not followed (also towards
-  another host) and session reuse with another user's token. `ReferenceHostIT`, `ModernProtocolIT`,
-  `NoTokenLeakIT`, `NoTokenLeakAtDefaultLevelsIT`, `StartupIT` and `FirstRequestWithBodyIT` cover the rest.
+  another host) and, between two calls of the same client, a token that changes. These run on the default protocol.
+  `ModernProtocolIT` (12 tests) proves the default with no property set (the modern transport bean is present, the
+  session-based one absent; a real mutation of the default to `STREAMABLE` turned `ModernProtocolIT`, `RemediationFlowIT` and
+  `ResourceServerSecurityIT` red), `server/discover` (`supportedVersions == ["2026-07-28"]`, 401 without a token, 200 with one), the 27-case
+  audience matrix replayed through `server/discover`, no `Mcp-Session-Id` and no `initialize`, the refusal of a classic `initialize`,
+  the header and `_meta` errors, and the 413. `StreamableFallbackIT` (10 tests) replays the essentials on `STREAMABLE`: 401, audience, a
+  tool, bob `DENIED`, a session reused with bob's token (one `initialize`), and a 2026-07-28 client failing against it.
+  `ReferenceHostIT` (3), `NoTokenLeakIT`, `NoTokenLeakAtDefaultLevelsIT`, `StartupIT` and `FirstRequestWithBodyIT` cover the rest.
 - Two classes run against a **real Keycloak** (Testcontainers 2.0.5 and `testcontainers-keycloak` 4.4.1):
   `RealmTokenExchangeIT` (no Spring: password grant, direct exchange, assertions on the claims, now 9 tests
   including `rogue-app`) and `RemediationWithKeycloakIT` (end to end, now 7 tests). They need Docker. Without
   Docker they are **skipped with an explicit message**, unless `-Drequire.docker=true` is set, in which case they
   **fail** (the author checked both: 14 skipped then, 2 errors "No Docker daemon is available ... REQUIRED").
-  CI sets that property. In run 46263594900 both ran against a real Keycloak 26.8.2 with nothing skipped
-  (9 of 9 and 7 of 7), and the CI step that reads their reports (`tests > 0`, `skipped = failures = errors = 0`)
-  was green.
+  CI sets that property. In run 46263594900 (commit 1f1e94d, protocol `STREAMABLE` then) both ran against a real Keycloak 26.8.2 with
+  nothing skipped (9 of 9 and 7 of 7), and the CI step that reads their reports (`tests > 0`, `skipped = failures = errors = 0`)
+  was green. They have since been rewritten for the default protocol (a modern client, which connects lazily, so the first
+  request is the 401 case); they have **not been run locally** (no Docker).
 - Test output goes to files (`target/*-reports/*-output.txt`), which CI scans for JWTs.
 
 ### CI
@@ -961,6 +1025,15 @@ In short:
   Standard token exchange V2 supports internal-to-internal exchange only. A third party with its
   own identity provider needs the JWT authorization grant or identity brokering, which this POC
   does not implement.
+- **Hosts of an earlier MCP revision are refused by default.** The default protocol, the revision 2026-07-28 (Spring AI
+  `protocol: MODERN`), is not dual-era: a classic `initialize` gets HTTP 400 / `-32022`. Whether a real host speaks 2026-07-28 is
+  **not known** (the Anthropic connector documentation links to 2025-11-25; compatibility **not verified**). Such a host needs
+  `REMEDIATION_MCP_PROTOCOL=STREAMABLE`. Not proven: the 16 real-Keycloak tests and the container smoke test on the default
+  protocol (see the CI section), any real host, `Origin` validation, and the client auto-configuration for the 2026-07-28 revision.
+- **Spring AI 2.1.0 modern transport does not restart.** `ModernTransportLifecycle.stop()` sets `closing=true` and `start()` never
+  resets it: after a stop/start of the application context (for example a container pause and restore), the server answers
+  HTTP 503 for good. Found through test-context caching, where Spring Framework pauses a cached context (stack read by the author);
+  worked around in the tests with `spring.test.context.cache.pause=never`. Not fixed in this application, and to be reported upstream.
 - **Platform behaviour is unverified** (header, invisibility to the model, logging, retention, MCP revision
   2026-07-28), as described above. The Anthropic connector is not covered by ZDR; OpenAI and Bedrock are not
   verified.
@@ -971,17 +1044,17 @@ In short:
   optional scope.
 - **`Origin` validation (DNS rebinding) is not done.** The risk is low because the server uses a Bearer
   header and no cookie.
-- **Sessions: a global cap.** The cap of 1000 MCP sessions is for the whole server. One authenticated user
+- **Sessions: a global cap (`STREAMABLE` fallback only).** The default protocol has no session. With the fallback, the cap of 1000 MCP sessions is for the whole server. One authenticated user
   could open many and block others; the rate limit counts `tools/call` only, not `initialize`.
 - **The cooldown is consumed even when the downstream call fails.** After a transient failure, the same user
   cannot repeat the same write on the same service for `remediation.cooldown`.
 - **The exchanged token has no roles**, so the third party can only authorize on `aud` and `sub`.
 - **No token cache.** Every call costs one exchange and one downstream call; a bounded cache is a
   possible evolution.
-- **State is in memory** (cooldown, rate limit, MCP sessions): single replica.
-- **Host-side session close** with a `ThreadLocal` token (see reading (c)): the session stays open and the
+- **State is in memory** (cooldown, rate limit, and MCP sessions with the fallback): single replica.
+- **Host-side session close** with a `ThreadLocal` token (see reading (c); `STREAMABLE` fallback only): the session stays open and the
   graceful shutdown waits up to 30 s.
-- **Loggers pinned at INFO.** Lowering `io.modelcontextprotocol`, `org.springframework.ai.mcp` or
+- **Loggers pinned at INFO.** At DEBUG, `io.modelcontextprotocol.modern.JsonRpc` (default protocol) and `io.modelcontextprotocol.spec.McpSchema` (fallback) print a JWT passed in a tool argument. Lowering `io.modelcontextprotocol`, `org.springframework.ai.mcp` or
   `org.springframework.web.client`, or enabling `-Djdk.httpclient.HttpClient.log`, can print tokens.
 - **HTTP/1.1 is forced on both outgoing clients (third party and Keycloak).** The JDK HTTP client first tries an
   h2c upgrade on a cleartext connection. In run 46261616816 (commit 51bc774), `scale_service` failed with
@@ -994,8 +1067,8 @@ In short:
   tests hid it**. It is the behaviour already noted for WireMock in the project's testing guidance
   (wiremock issues #2637 and #3577, cited there, not re-read here). Whether a real, non-WireMock third party would
   suffer from it is **not established**; HTTP/1.1 makes the question moot.
-- **The MCP revision 2026-07-28 and the Anthropic connector** are not known to work together; `MODERN` is
-  tested with a fake Keycloak only.
+- **The MCP revision 2026-07-28 and the Anthropic connector** are not known to work together (compatibility is **unknown**);
+  the default protocol is tested here with a fake Keycloak, and not yet with the real-Keycloak classes (see above).
 - **Keycloak has no LTS**; only the latest minor version receives fixes.
 - **The `typ` header of Keycloak access tokens** (the JOSE header, which Spring's `JwtTypeValidator` accepts if it is
   `JWT` or absent): `RealmTokenExchangeIT` asserts exactly that on a real token and passed in runs 46261616816 and 46263594900, so

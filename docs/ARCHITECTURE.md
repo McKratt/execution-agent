@@ -260,6 +260,7 @@ by most CNIs whatever the ingress rules are.
 | D14 | **Global hourly investigation cap** in the domain service (`monitoring.max-investigations-per-hour`) | Hard upper bound on LLM cost whatever the targets do | First come, first served; in-memory |
 | D15 | **Model-written text allowed in two capped log lines** (report fields, dry-run subject) | The operator of the POC must see the analysis and what would be e-mailed | Logs contain model output: route and retain them accordingly |
 | D16 | **The remediation MCP server acts, for an authenticated user. D5 is limited to the monitoring agent** | D5 ("the LLM proposes, never acts") was stated for the whole repository and the new server contradicts it at that scale. It stays true for the agent, which is not modified. The server only runs actions requested through MCP by a present, authenticated user, bounded by that user's own rights (token exchange to an audience-restricted token, role policy, service allowlist, cooldown, rate limit, dry-run by default). See section 8 | An LLM-driven tool can now act on a third-party service. A prompt injection can make an authorised user's session act, so confirmation has to be added by the host (section 8.6). The server is not a human-in-the-loop system |
+| D17 | **The remediation MCP server speaks the MCP revision 2026-07-28 (Spring AI `protocol: MODERN`) by default; `STREAMABLE` is the fallback** | An explicit choice of the user, in line with the request for the latest versions. The revision removes `initialize` and sessions, so no session cap, no session-close trap, and one HTTP `POST` per message (section 8.2). Switch: `REMEDIATION_MCP_PROTOCOL=STREAMABLE` | **Not dual-era**: a classic `initialize` is refused (HTTP 400, `-32022`), so a host of an earlier revision cannot use the default. Whether real hosts, the Anthropic connector included (its documentation links to 2025-11-25), speak 2026-07-28 is unknown. One protocol at a time; a restart switches it |
 
 ## 7. Threat model summary
 
@@ -289,7 +290,7 @@ attacker-controlled text, for example user input echoed into logs or error messa
 | **Token replay and leak** (remediation server) | A leaked T1 is used against the server before it expires | Token accepted only in the `Authorization` header; exclusive audience; mandatory `exp`; 300 s lifetime; the exchanged token cannot outlive the subject token | Replay stays possible until expiry (up to 300 s). No sender-constrained token (DPoP). Revoking the subject token does not revoke an exchanged token. A model platform may retain or expose the token (unverified; the Anthropic connector is not covered by ZDR) |
 | **Token or secret leak by the server** | Token in a log line, an audit event, an MCP `_meta`, a tool result or an error message | `Caller` carries no token; closed tool results (no `e.getMessage()`, no third-party text, no echo); `ToolContext` to `_meta` conversion disabled; audit without token, secret or body; tests with DEBUG loggers and a scan of the test output for the JWT prefix; Actuator `health` only | At DEBUG, Spring's `DefaultRestClient` and the MCP SDK print bodies and messages (observed in `NoTokenLeakIT`); the server avoids the first by streaming the exchange body and pins the loggers at INFO. The JDK client's header log (`-Djdk.httpclient.HttpClient.log`, not the `jdk.httpclient` logger) is not covered by a test: never enable it |
 | **Prompt injection through parameters and results** (remediation server) | An injected instruction makes the model restart or scale a service, or a service name carries an instruction | `ServiceName` regex then allowlist; replicas bounds; no input echo; enumerated outputs only; static tool descriptions; dry-run only by property (never a parameter); host-side confirmation of destructive tools | A manipulated model can still trigger an action that the user may perform. Confirmation is the host's job and is not enforced by the server |
-| **Denial of service and cost** (remediation server) | Floods of tool calls cost one Keycloak exchange and one downstream call each | Rate limit per `sub` (refusals count); cooldown per (`sub`, action, service); bounded in-memory maps; explicit timeouts; MCP session idle timeout | State is in memory and per instance. No token cache. The MCP session cap (1000) is global, and the rate limit does not count `initialize`, so one authenticated user could fill the sessions |
+| **Denial of service and cost** (remediation server) | Floods of tool calls cost one Keycloak exchange and one downstream call each | Rate limit per `sub` (refusals count); cooldown per (`sub`, action, service); bounded in-memory maps; explicit timeouts; MCP session idle timeout (fallback protocol only); with the default protocol there is no session, `subscriptions: false` (no long-lived server-to-client stream) and a 64 KB request limit (413) | State is in memory and per instance. No token cache. With the `STREAMABLE` fallback the session cap (1000) is global and the rate limit does not count `initialize`, so one authenticated user could fill the sessions |
 
 ## 8. Remediation MCP server
 
@@ -374,6 +375,20 @@ sequenceDiagram
 | 7 | The outbound adapter calls the third party with T2, after checking that the header value is not empty. | `adapter/out/remediation` (`RemediationRestAdapter`) |
 | 8 | A closed result goes back to the model. An audit event is written. | `adapter/in/mcp`, `adapter/out/audit` |
 
+**Protocol.** The server speaks the **MCP revision 2026-07-28 (Spring AI `protocol: MODERN`) by default** (D17); the
+earlier protocol with sessions is selected by `REMEDIATION_MCP_PROTOCOL=STREAMABLE`. With the default, each message is one
+`POST /mcp` with `Authorization: Bearer`, `MCP-Protocol-Version`, `Mcp-Method` (and `Mcp-Name` for `tools/call`) and
+`params._meta` carrying the protocol version and the client capabilities; there is no `initialize` and no `Mcp-Session-Id`.
+`server/discover` answers `supportedVersions == ["2026-07-28"]` (the expected value comes from `LATEST_PROTOCOL_VERSION` in
+`schema/2026-07-28/schema.ts` of the MCP repository, not from a guess), and requires a token like every other request.
+Error responses seen in the tests: 401 with `WWW-Authenticate` (no JSON-RPC body); 400 with `-32022` for an unsupported
+version, including a classic `initialize` (the server is **not dual-era**: `data.supported` is `["2026-07-28"]`); 400 with `-32020`
+for a missing or inconsistent `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name`; 400 with `-32602` without `params`; 404
+with `-32601` for an unknown method; 413 above 64 KB. A role refusal, an unknown service or an invalid value is HTTP 200 with the
+closed `outcome` in the tool result text. The identity is read from the `Authorization` header by Spring Security in both
+protocols, never from the protocol (the ArchUnit rule `identityDoesNotComeFromTheMcpProtocol` forbids any class of the module to use
+`io.modelcontextprotocol..` and lets it use from `org.springframework.ai.mcp.annotation..` only `@McpTool` and `@McpToolParam`).
+
 ### 8.3 Components and layout
 
 Base package `ch.poc.remediation`.
@@ -393,7 +408,7 @@ application/
                    SlidingWindowRateLimiter
 adapter/
   in/mcp           RemediationTools (the @McpTool class), CallerResolver, ToolResponse,
-                   RemediationMcpAdapterConfiguration
+                   RemediationMcpAdapterConfiguration (also the session limits of the STREAMABLE fallback)
   out/remediation  RemediationRestAdapter, KeycloakTokenExchanger, IdpProperties, TargetProperties,
                    RemediationRestAdapterConfiguration
   out/audit        LoggingAuditTrail, RemediationAuditAdapterConfiguration
@@ -513,7 +528,8 @@ third party can only authorize on `aud` and `sub`; the role check rests on this 
 | Closed outputs | Only enumerated or numeric fields chosen by the server. No third-party text, no echo of the input, no `e.getMessage()`. One exception: the MCP SDK validates the arguments against the JSON schema before the server code runs, and its error text names the property or the type (for example `required property 'x' not found`, `/replicas: string found, integer expected`), never the value (checked with a hostile value). Those calls are outside the rate limit |
 | Timeouts, redirects, protocol | Explicit connect and read timeouts on both HTTP clients. Redirects are not followed (`RemediationLiveIT`: a 307 towards the fake Keycloak's host reaches nothing). HTTP/1.1 only |
 | Audit | Structured event: timestamp, `sub`, `azp`, `jti` if present, action, service, validated parameters, decision, downstream status, and for `UPSTREAM_UNAVAILABLE` a closed `FailureReason` (for example `TOKEN_EXCHANGE_REFUSED`, `TARGET_STATUS`) with the HTTP status. Never a token, a secret, an exception message or a downstream body. `AuditTrail` never throws. The reason exists because the CI log of run 46261616816 only showed `UPSTREAM_UNAVAILABLE`, with test output redirected to files |
-| Sessions | Idle timeout of 15 minutes and a cap of **1000 sessions for the whole server** (constants in `RemediationMcpAdapterConfiguration`, not properties). Every request is authenticated by its own token, so a reused `Mcp-Session-Id` gives the rights of the current token only (`RemediationFlowIT`: operator, then viewer `DENIED`, then operator again, and the client sent one `initialize` only) |
+| Sessions | **None with the default protocol** (revision 2026-07-28: no `initialize`, no `Mcp-Session-Id`; the filter capture of the tests sees none). For the `STREAMABLE` fallback only: idle timeout of 15 minutes and a cap of **1000 sessions for the whole server** (constants in `RemediationMcpAdapterConfiguration`, ignored by Spring AI under the default protocol, not properties). Every request is authenticated by its own token, so a reused `Mcp-Session-Id` gives the rights of the current token only (`StreamableFallbackIT`: operator, then viewer `DENIED`, then operator again, and the client sent one `initialize` only; with the default protocol `RemediationFlowIT` checks that the token may change between two calls of the same client, with no `initialize`) |
+| Request limits | `spring.ai.mcp.server.modern.subscriptions: false` (Spring AI's default is `true`: it would keep a long-lived `subscriptions/listen` stream open per authenticated client, a DoS risk and a hold on the graceful shutdown) and `modern.max-request-size: 64KB` (default 16 MB; a larger body gets 413, covered by `ModernProtocolIT`). `request-state-secret` is not set (a random key per instance): acceptable because the multi-round-trip feature it protects is not used and there is one instance |
 | Actuator | Only `health`, in a separate security filter chain (`ResourceServerSecurityIT`: only `health` is exposed) |
 | Logging | `io.modelcontextprotocol`, `org.springframework.ai.mcp` and `org.springframework.web.client` pinned at `INFO` in `application.yaml`. At DEBUG the MCP SDK prints every received JSON-RPC message, arguments included, so a JWT smuggled into an argument by a misbehaving host (with a valid header) would reach the server's logs; `NoTokenLeakIT` shows it and `NoTokenLeakAtDefaultLevelsIT` shows no occurrence at the pinned levels |
 
@@ -560,12 +576,23 @@ On the server side, dry-run, policy and cooldown are the only protections.
   (OpenAI, Bedrock). Retention on the platform side is not verified: the Anthropic connector is not covered by ZDR ("Data
   exchanged with MCP servers, including tool definitions and execution results, is retained according to Anthropic's
   standard data retention policy").
-- **MCP revision 2026-07-28.** It removes the `initialize` handshake and `Mcp-Session-Id`. The Anthropic connector
-  documentation links to 2025-11-25; its compatibility with 2026-07-28 is **unknown**. The server defaults to
-  `protocol: STREAMABLE`. `ModernProtocolIT` (`protocol: MODERN`, 3 tests: 401 with the resource metadata, 401 for
-  `aud=remediation-api`, a tool run for the user with `DENIED` for a viewer) is green, locally and in run
-  46263594900, with a **fake** Keycloak only; it is not `@Disabled`. `mcp-server-security` does not mention `MODERN`.
-  `STATELESS` with security is unverified.
+- **MCP revision 2026-07-28 is the default, and the server is not dual-era.** The revision removes the `initialize` handshake and
+  `Mcp-Session-Id`. With `protocol: MODERN` a classic `initialize` is refused (HTTP 400, `-32022`, "this server does not support the
+  initialize handshake; supported protocol versions: 2026-07-28", read in the Spring AI 2.1.0 / MCP SDK 2.2.0 `modern` server and
+  documented by a test). A host of an earlier revision cannot use the default and needs `REMEDIATION_MCP_PROTOCOL=STREAMABLE`;
+  conversely a 2026-07-28 client fails against that fallback (`StreamableFallbackIT`). The Anthropic connector documentation links
+  to 2025-11-25 and its compatibility with 2026-07-28 is **unknown**: nothing was tried with it or with any real host. Proven locally
+  (JDK 25) with a fake Keycloak: the default with no property and by mutation, `server/discover`, the audience matrix replayed through it,
+  no session and no `initialize`, the fallback's essentials. **Not proven:** the 16 real-Keycloak tests and the container smoke
+  test on the default protocol (see the start of section 8 for what CI has shown), any real host, `Origin` validation, and the Spring AI
+  client auto-configuration `connections.<n>.protocol=MODERN` (the client starter is not a dependency; only programmatic classes are
+  tested). `mcp-server-security` does not mention `MODERN`; `STATELESS` with security is unverified.
+- **Spring AI 2.1.0's modern transport cannot restart.** `ModernTransportLifecycle.stop()` calls `closeGracefully()` on the transport,
+  which sets `closing=true`, and `start()` never resets it: after any stop/start of the application context the server answers HTTP 503
+  for good. The author found it when Spring Framework 7 paused a cached test context (`DefaultContextCache.pauseOnContextSwitchIfNecessary`,
+  then `SmartLifecycle.pause`) and resumed it; the stack showed the cause. In production this would hit a container pause and restore
+  cycle (for example CRaC). Worked around in the tests with `spring.test.context.cache.pause=never`; **not fixed** in the application, to be
+  reported upstream.
 - **A leaked T1 is replayable until it expires.** Header-only, exclusive audience, `azp` allowlist, mandatory `exp` and
   300 s lifetime reduce the window to at most 300 s. They do not close it: there is no DPoP or other sender-constrained
   token, and revoking the subject token does not revoke an exchanged token (Keycloak documentation, "Revocation").
@@ -575,19 +602,19 @@ On the server side, dry-run, policy and cooldown are the only protections.
   `downscope-assertion-grant-enforcer` is the stronger answer; its realm JSON is **unverified**, and it is not in the realm.
 - **`Origin` validation is not done.** The MCP transport specification asks servers to validate `Origin` (DNS rebinding;
   not verified in the research). The risk is low because the server uses a Bearer header and no cookie.
-- **Sessions.** `maxSessions` is 1000 for the whole server and there is no per-user limit; the rate limit counts
+- **Sessions (`STREAMABLE` fallback only; none with the default protocol).** `maxSessions` is 1000 for the whole server and there is no per-user limit; the rate limit counts
   `tools/call` only, so one authenticated user could open many sessions and block the others. Sessions and all other
   state (cooldown, rate limit) are in memory, so a restart loses them and replicas do not share them.
 - **The cooldown is consumed even if the downstream call fails** (it is taken before the call). After a transient failure
   the same user cannot repeat the same write on the same service for `remediation.cooldown` (1 minute by default).
 - **The exchanged token has no roles** (`resource_access` absent, checked in `smoke.sh`), so the third party can only
   authorize on `aud` and `sub`.
-- **Host-side session close.** The client's `DELETE` that ends an MCP session is not sent on the calling thread (the
+- **Host-side session close (`STREAMABLE` fallback only).** The client's `DELETE` that ends an MCP session is not sent on the calling thread (the
   `transportContextProvider` is not consulted). A host that reads the token from a `ThreadLocal` sends it without a
   token, leaving the session and its SSE stream open, and the server's graceful shutdown then waits up to
   `spring.lifecycle.timeout-per-shutdown-phase` (30 s). Observed in the author's tests (`tomcat-shutdown ...
   awaitInactiveOrAborted` in a thread dump, `Surefire is going to kill self fork JVM`). Fix on the host: use the token
-  remembered for the session when closing (as `ReferenceHostIT` does).
+  remembered for the session when closing (as `ReferenceHostIT` did with the session-based client). The default protocol has no session and no `DELETE`.
 - **Loggers.** Never put `io.modelcontextprotocol`, `org.springframework.ai.mcp` or `org.springframework.web.client` at
   DEBUG or TRACE, and never set `-Djdk.httpclient.HttpClient.log`, in production (see 8.6). The MCP SDK's own error text for
   an unknown tool name may echo that name (the model's own input back to the model): not verified, low risk.
@@ -622,9 +649,9 @@ On the server side, dry-run, policy and cooldown are the only protections.
   server from that Dockerfile (`mcp-server-app-smoke`, 21 checks, 0 failed: see the start of section 8). The Docker build context excludes `local/`
   while the module's `testResources` copy the realm from `../local/keycloak/realm`; the image build (`-DskipTests package`) still succeeded.
   What was **not** run: the container with `REMEDIATION_DRY_RUN=false`, any other target than the WireMock fake, and any load.
-- **Protocol version seen in the container.** `app-smoke.py` proposes `2025-06-18` in `initialize`; the server answered `2025-06-18`
-  (log line `negotiated protocol version: 2025-06-18`), with `protocol: STREAMABLE`. That is what the log shows, not a list of the
-  versions the server supports.
+- **Protocol version seen in the container.** In run 46263594900 (then `protocol: STREAMABLE`), the previous `app-smoke.py` proposed
+  `2025-06-18` in `initialize` and the server answered `2025-06-18` (log line `negotiated protocol version: 2025-06-18`). That is what the log
+  showed, not a list of the versions the server supports. The script now speaks the 2026-07-28 revision.
 - **`mcp-server-security` 0.1.14 is not used.** It is a 0.x community module that Spring AI's documentation calls
   "work in progress ... not endorsed yet", built against Boot 4.1 and Security 7.1. It worked with Boot 4.2 in a research
   PoC, but Spring Security 7.2 with an `azp` validator and the metadata filter covers what is needed.
