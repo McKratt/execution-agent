@@ -23,6 +23,9 @@ class RemediationMcpAdapterConfiguration {
     }
 
     /**
+     * Only used by the STREAMABLE fallback ({@code REMEDIATION_MCP_PROTOCOL=STREAMABLE}); the default MODERN protocol has
+     * no session, so there is nothing to limit and Spring AI ignores this customizer.
+     * <p>
      * Streamable HTTP keeps its sessions in memory. The identity is not bound to the session (each request is
      * authenticated by its own token), the session is only a delivery channel; idle ones are evicted.
      */

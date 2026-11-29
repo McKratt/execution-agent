@@ -97,6 +97,8 @@ class ReferenceHostIT extends AbstractToolFlowIT {
         return SyncModernMcpToolCallbackProvider.builder()
             .connection(SyncModernMcpConnection.shared(info, client))
             .toolContextToMcpMetaConverter(converter)
+            // the model sees the tool names of the server as they are (no "remediation_" prefix)
+            .toolNamePrefixGenerator((connectionInfo, tool) -> tool.name())
             .build();
     }
 

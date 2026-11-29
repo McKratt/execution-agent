@@ -184,6 +184,19 @@ class ModernProtocolIT extends AbstractToolFlowIT {
     }
 
     @Test
+    void should_fail_the_call_of_the_modern_client_with_the_401_when_the_token_is_not_accepted() {
+        // The modern client connects lazily (no initialize): the refusal comes with the first call.
+        var wrongAudience = tokens.downstream("alice");
+        assertThatThrownBy(() -> {
+            try (var mcp = McpTestClient.connect(port, wrongAudience)) {
+                mcp.call("get_service_status", Map.of("service", "shop-api"));
+            }
+        }).isInstanceOf(RuntimeException.class).hasMessageContaining("401");
+        assertThat(targetRequests()).isEmpty();
+        assertThat(tokenRequests()).isEmpty();
+    }
+
+    @Test
     void should_run_a_tool_for_the_user_and_deny_a_viewer_when_the_protocol_is_modern() {
         // Arrange
         try (var operator = McpTestClient.connect(port, operatorToken());

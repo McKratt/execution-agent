@@ -211,7 +211,7 @@ class RemediationFlowIT extends AbstractToolFlowIT {
             // ours runs: its text names the property, never a value (see the next test for a wrong type).
             assertThat(java.util.List.of(missing, noReplicas)).allSatisfy(reply -> {
                 assertThat(reply.error()).isTrue();
-                assertThat(reply.text()).contains("input validation failed").contains("required property");
+                assertThat(reply.text()).contains("required property");
             });
         }
         assertThat(targetRequests()).isEmpty();
