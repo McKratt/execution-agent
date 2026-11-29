@@ -1,0 +1,16 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "POST",
+    "urlPathPattern": "/services/(shop-api|billing-api)/scale",
+    "headers": {
+      "Authorization": { "matches": "Bearer [A-Za-z0-9._~+/=-]{20,}" }
+    },
+    "bodyPatterns": [
+      { "matchesJsonPath": "$.replicas" }
+    ]
+  },
+  "response": {
+    "status": 202
+  }
+}

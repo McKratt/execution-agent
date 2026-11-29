@@ -1,0 +1,15 @@
+{
+  "priority": 3,
+  "request": {
+    "method": "ANY",
+    "urlPathPattern": "/services/.*",
+    "headers": {
+      "Authorization": { "matches": "Bearer [A-Za-z0-9._~+/=-]{20,}" }
+    }
+  },
+  "response": {
+    "status": 404,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": { "error": "unknown service or route" }
+  }
+}
