@@ -1,0 +1,78 @@
+# Remediation MCP server - main configuration.
+# Everything that differs per environment is an environment-variable placeholder. The secret has NO default: the
+# server refuses to start without MCP_CLIENT_SECRET.
+
+server:
+  port: 8081
+  # Graceful shutdown (Spring Boot 4 default, stated explicitly): on SIGTERM running requests complete.
+  shutdown: graceful
+
+spring:
+  application:
+    name: remediation-mcp-server
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # The issuer is checked against the "iss" claim (strict equality). The keys come from jwk-set-uri when it
+          # is set (it can be an internal URL while the issuer is the public one), else from OIDC discovery.
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://127.0.0.1:8180/realms/remediation}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:}
+          # The token must have been issued for this server ("aud" contains it).
+          audiences:
+            - remediation-mcp-server
+
+  ai:
+    mcp:
+      server:
+        name: remediation-mcp-server
+        version: 0.0.1
+        # Streamable HTTP, synchronous: tools run on the request thread, where the security context lives.
+        protocol: STREAMABLE
+        type: SYNC
+        streamable-http:
+          mcp-endpoint: /mcp
+        # Do not publish the ToolCallback beans of the application as MCP tools (there is none; kept off on purpose).
+        tool-callback-converter: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Only the health endpoint: no env, configprops, heapdump or httpexchanges.
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+remediation:
+  # Dry run is a deployment setting, never a tool parameter. true: the whole chain runs (identity, policy,
+  # cooldown, audit, token exchange) except the call that changes the target service.
+  dry-run: ${REMEDIATION_DRY_RUN:true}
+  # Allowlist of the services that can be managed (comma-separated in the environment variable).
+  services: ${REMEDIATION_SERVICES:shop-api,billing-api}
+  max-replicas: 10
+  cooldown: PT1M
+  rate-limit:
+    max-calls: 20
+    window: PT1M
+  idp:
+    # RFC 8693 token exchange: the confidential client of this server and the audience of the exchanged token.
+    token-uri: ${KEYCLOAK_TOKEN_URI:http://127.0.0.1:8180/realms/remediation/protocol/openid-connect/token}
+    client-id: remediation-mcp-server
+    client-secret: ${MCP_CLIENT_SECRET:}
+    target-audience: remediation-api
+    # Clients (claim "azp") whose tokens are accepted.
+    authorized-parties:
+      - frontend
+    connect-timeout: PT2S
+    read-timeout: PT5S
+  target:
+    base-url: ${REMEDIATION_TARGET_BASE_URL:http://127.0.0.1:8090}
+    connect-timeout: PT2S
+    read-timeout: PT5S
