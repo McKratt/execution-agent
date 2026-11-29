@@ -32,11 +32,21 @@ spring:
       server:
         name: remediation-mcp-server
         version: 0.0.1
-        # Streamable HTTP, synchronous: tools run on the request thread, where the security context lives.
-        protocol: STREAMABLE
+        # MODERN (MCP revision 2026-07-28: no initialize, no session, one HTTP POST per message) is the default.
+        # REMEDIATION_MCP_PROTOCOL=STREAMABLE selects the previous protocol (revision 2025-11-25, with sessions), for
+        # a host that does not speak MODERN. Whether a given host speaks MODERN is not known here.
+        protocol: ${REMEDIATION_MCP_PROTOCOL:MODERN}
+        # Synchronous: tools run on the request thread, where the security context lives.
         type: SYNC
+        # Settings of the protocol that is NOT in use are ignored by Spring AI: both endpoints are the same path.
         streamable-http:
           mcp-endpoint: /mcp
+        modern:
+          mcp-endpoint: /mcp
+          # No server-initiated stream (subscriptions/listen): this server never notifies a change of its tools, and
+          # an open stream would hold the graceful shutdown.
+          subscriptions: false
+          max-request-size: 64KB
         # Do not publish the ToolCallback beans of the application as MCP tools (there is none; kept off on purpose).
         tool-callback-converter: false
 
