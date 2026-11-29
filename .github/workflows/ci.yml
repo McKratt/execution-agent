@@ -84,7 +84,15 @@ jobs:
       # the module reads the "keycloak.image" property (docker.io/keycloak/keycloak:26.8.2 is the
       # fallback if quay.io is unreachable).
       - name: Build, unit tests and integration tests
-        run: ./mvnw -B -f remediation-mcp-server/pom.xml verify -Drequire.docker=true
+        env:
+          # Optional repository variable (e.g. docker.io/keycloak/keycloak:26.8.2); empty = module default.
+          KEYCLOAK_IMAGE: ${{ vars.KEYCLOAK_IMAGE }}
+        run: |
+          args=()
+          if [ -n "${KEYCLOAK_IMAGE:-}" ]; then
+            args+=("-Dkeycloak.image=${KEYCLOAK_IMAGE}")
+          fi
+          ./mvnw -B -f remediation-mcp-server/pom.xml verify -Drequire.docker=true ${args[@]+"${args[@]}"}
 
       # A skipped or missing Keycloak IT must never look green.
       - name: Check that the Keycloak ITs ran (tests > 0, skipped = 0, no failure)
@@ -119,6 +127,7 @@ jobs:
       # Only file names are printed, never the matching lines.
       - name: Check that no JWT appears in test output
         id: jwtscan
+        if: ${{ !cancelled() }}
         run: |
           shopt -s nullglob
           files=(remediation-mcp-server/target/*-reports/*-output.txt)
@@ -131,6 +140,45 @@ jobs:
             echo "found=true" >> "$GITHUB_OUTPUT"
             echo "::error::a JWT-like string was found in the files listed above"
             exit 1
+          fi
+
+      # Readable failure summary in the job log (artifacts are not always reachable). It is skipped
+      # when the JWT scan found something, and every line printed goes through a JWT filter anyway.
+      - name: Failure diagnostics (no token)
+        if: failure() && steps.jwtscan.outputs.found != 'true'
+        run: |
+          shopt -s nullglob
+          scrub() { grep -v -E 'eyJ[A-Za-z0-9_-]{10,}\.' | cut -c1-400; }
+          echo "== Test classes (tests / failures / errors / skipped) and failed test cases"
+          python3 - <<'PY' | scrub | head -200
+          import glob
+          import re
+          import xml.etree.ElementTree as ET
+
+          jwt = re.compile(r"eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]*)*")
+          paths = sorted(glob.glob("remediation-mcp-server/target/surefire-reports/TEST-*.xml")
+                         + glob.glob("remediation-mcp-server/target/failsafe-reports/TEST-*.xml"))
+          if not paths:
+              print("no TEST-*.xml report (the build failed before the tests ran)")
+          for path in paths:
+              root = ET.parse(path).getroot()
+              c = {k: root.get(k, "0") for k in ("tests", "failures", "errors", "skipped")}
+              print(f"{root.get('name')}: tests={c['tests']} failures={c['failures']} errors={c['errors']} skipped={c['skipped']}")
+              for case in root.iter("testcase"):
+                  for kind in ("failure", "error"):
+                      for node in case.findall(kind):
+                          print(f"  {kind.upper()} {case.get('classname')}.{case.get('name')}: {jwt.sub('<jwt>', (node.get('message') or '')[:300])}")
+                          for line in (node.text or "").splitlines()[:12]:
+                              print("      " + jwt.sub("<jwt>", line[:300]))
+          PY
+          files=(remediation-mcp-server/target/*-reports/*-output.txt)
+          if [ "${#files[@]}" -gt 0 ]; then
+            echo "== Audit lines (remediation.audit)"
+            grep -h 'remediation\.audit' "${files[@]}" | scrub | head -200 || true
+            echo "== ERROR / WARN lines and exception names"
+            grep -h -E ' (ERROR|WARN) |Exception|Caused by' "${files[@]}" | scrub | head -200 || true
+          else
+            echo "no *-output.txt file"
           fi
 
       - name: Upload test reports
@@ -207,3 +255,33 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose -f local/keycloak/docker-compose.yaml down -v
+
+  # Starts the MCP server CONTAINER (compose profile "app") next to the real Keycloak and the fake
+  # third party, and talks to it with a real MCP exchange (local/keycloak/app-smoke.py). It is the
+  # only job that proves the image starts and that the issuer pinning works across host names.
+  mcp-server-app-smoke:
+    name: MCP server container smoke test (docker compose, profile app)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MCP_CLIENT_SECRET: ci-only-not-a-secret
+      KEYCLOAK_IMAGE: ${{ vars.KEYCLOAK_IMAGE }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build and start Keycloak, the fake third party and the MCP server
+        run: docker compose -f local/keycloak/docker-compose.yaml --profile app up -d --build --wait --wait-timeout 600
+
+      - name: App smoke test (real MCP exchange)
+        run: python3 -I local/keycloak/app-smoke.py
+
+      # Container logs never contain a token on purpose; the filter is a second barrier.
+      - name: Container logs
+        if: failure()
+        run: |
+          docker compose -f local/keycloak/docker-compose.yaml --profile app logs --no-color mcp-server keycloak remediation-api \
+            | grep -v -E 'eyJ[A-Za-z0-9_-]{10,}\.' | tail -n 400 || true
+
+      - name: Tear down
+        if: always()
+        run: docker compose -f local/keycloak/docker-compose.yaml --profile app down -v

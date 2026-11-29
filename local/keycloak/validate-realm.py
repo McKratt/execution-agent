@@ -23,7 +23,9 @@ STUBS_DIR = HERE.parent / "remediation-api" / "mappings"
 # ignores it), so it is an error here.
 BUILTIN_SCOPES = {"basic", "acr", "roles", "profile", "email", "web-origins", "address", "phone",
                   "offline_access", "microprofile-jwt", "organization"}
-EXPECTED_CLIENTS = {"frontend", "remediation-mcp-server", "remediation-api", "other-app"}
+EXPECTED_CLIENTS = {"frontend", "remediation-mcp-server", "remediation-api", "other-app", "rogue-app"}
+# Must match remediation.idp.authorized-parties of the module (application.yaml default).
+AUTHORIZED_PARTIES = {"frontend"}
 EXPECTED_ROLES = {"viewer", "operator"}
 
 errors = []
@@ -87,7 +89,7 @@ def main():
                 check(mapper["config"].get("access.token.claim") == "true", f"{cid}: audience mapper not in access token")
                 check(mapper["config"].get("id.token.claim") == "false", f"{cid}: audience mapper must stay out of ID token")
 
-    fe, mcp, api, other = (clients[k] for k in ("frontend", "remediation-mcp-server", "remediation-api", "other-app"))
+    fe, mcp, api, other, rogue = (clients[k] for k in ("frontend", "remediation-mcp-server", "remediation-api", "other-app", "rogue-app"))
     check(fe["publicClient"] is True and fe["attributes"].get("pkce.code.challenge.method") == "S256", "frontend: public + PKCE S256")
     check("roles" in fe["defaultClientScopes"], "frontend needs the 'roles' scope (resource_access claim)")
     check(["remediation-mcp-server"] == [m["config"]["included.client.audience"] for m in fe["protocolMappers"]],
@@ -104,6 +106,13 @@ def main():
           "remediation-api: confidential, no flow")
     check(other["publicClient"] is True and not other.get("protocolMappers"), "other-app: public, no mapper")
     check("roles" not in other["defaultClientScopes"], "other-app: no roles scope")
+    # rogue-app: the token HAS the MCP server audience (that is the point) but its azp is not authorized.
+    check(rogue["publicClient"] is True and rogue["directAccessGrantsEnabled"] is True, "rogue-app: public, password grant (tests only)")
+    check(["remediation-mcp-server"] == [m["config"]["included.client.audience"] for m in rogue.get("protocolMappers", [])],
+          "rogue-app: exactly one audience mapper, for remediation-mcp-server")
+    check("rogue-app" not in AUTHORIZED_PARTIES, "rogue-app must not be an authorized party")
+    check("roles" not in rogue["defaultClientScopes"] and "rogue-app" not in scoped, "rogue-app: no roles scope, no role scope mapping")
+    check(not other.get("protocolMappers"), "other-app must keep NO audience mapper (it is the no-audience case)")
 
     # Placeholders: only MCP_CLIENT_SECRET is allowed (an unresolved ${X} stays literal at import)
     check(set(re.findall(r"\$\{([^}]*)\}", raw)) == {"MCP_CLIENT_SECRET"}, "only ${MCP_CLIENT_SECRET} may be a placeholder")
