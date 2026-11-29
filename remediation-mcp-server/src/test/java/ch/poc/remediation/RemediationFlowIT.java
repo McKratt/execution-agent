@@ -328,11 +328,11 @@ class RemediationFlowIT extends AbstractToolFlowIT {
         // Arrange
         try (var client = connect(viewerToken())) {
             // Act
-            var tools = client.listTools().tools();
+            var tools = client.listTools();
 
             // Assert
             assertThat(tools).hasSize(4);
-            var byName = tools.stream().collect(java.util.stream.Collectors.toMap(t -> t.name(), t -> t.annotations()));
+            var byName = tools.stream().collect(java.util.stream.Collectors.toMap(t -> t.name(), t -> t));
             assertThat(byName.get("get_service_status").readOnlyHint()).isTrue();
             assertThat(byName.get("clear_service_cache").destructiveHint()).isFalse();
             assertThat(byName.get("clear_service_cache").idempotentHint()).isTrue();
