@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import ch.poc.remediation.support.AbstractToolFlowIT;
 import ch.poc.remediation.support.IntegrationTest;
-import io.modelcontextprotocol.client.McpClient;
-import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
+import io.modelcontextprotocol.modern.McpSchema.Implementation;
+import io.modelcontextprotocol.modern.client.McpClient;
+import io.modelcontextprotocol.modern.client.McpSyncClient;
+import io.modelcontextprotocol.modern.client.transport.HttpClientMcpTransport;
+import io.modelcontextprotocol.modern.client.transport.McpHttpRequestCustomizer;
 import io.modelcontextprotocol.common.McpTransportContext;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -21,7 +23,9 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
+import org.springframework.ai.mcp.modern.client.McpModernConnectionInfo;
+import org.springframework.ai.mcp.modern.client.SyncModernMcpConnection;
+import org.springframework.ai.mcp.modern.client.SyncModernMcpToolCallbackProvider;
 import org.springframework.ai.mcp.ToolContextToMcpMetaConverter;
 import org.springframework.ai.model.tool.DefaultToolCallingManager;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
@@ -29,7 +33,9 @@ import org.springframework.ai.model.tool.ToolCallingManager;
 
 /**
  * "Reference host": what a backend (BFF) of the front-end application does when it has its own MCP client. A
- * simulated model decides to call a tool; a real MCP client (Streamable HTTP) sends the call with the Bearer token of
+ * simulated model decides to call a tool; the MODERN MCP client of Spring AI 2.1.0 (classes
+ * {@code SyncModernMcpToolCallbackProvider} and {@code SyncModernMcpToolCallback}, on the SDK's modern client, so
+ * revision 2026-07-28) sends the call with the Bearer token of
  * the user taken from the user's session context, not from the conversation. The test proves that the JWT is in the
  * HTTP header only: not in the prompt, not in the tool call chosen by the model, not in the body of the MCP request
  * (so not in {@code _meta}), not in what the tool answers.
@@ -62,73 +68,85 @@ class ReferenceHostIT extends AbstractToolFlowIT {
         }
     }
 
+    /** The modern client of a host: the token comes from the user's session (a ThreadLocal), never from the model. */
+    private McpSyncClient hostClient(List<String> requestBodies, java.util.function.Supplier<String> fixedToken) {
+        var transport = HttpClientMcpTransport.builder("http://localhost:" + port + "/mcp")
+            .requestCustomizer(McpHttpRequestCustomizer.fromSync((request, headers, context) -> {
+                requestBodies.add(request.body());
+                // The context is the one that the client's transportContextProvider gave on the CALLING thread: the
+                // customizer itself runs on another thread and cannot read the ThreadLocal.
+                Object token = context.get("user-token");
+                if (token == null && fixedToken != null) {
+                    token = fixedToken.get();
+                }
+                if (token != null) {
+                    headers.set("Authorization", "Bearer " + token);
+                }
+            }))
+            .build();
+        return McpClient.sync(transport)
+            .transportContextProvider(() -> USER_TOKEN.get() == null ? McpTransportContext.EMPTY
+                    : McpTransportContext.create(Map.of("user-token", USER_TOKEN.get())))
+            .build();
+    }
+
+    private static SyncModernMcpToolCallbackProvider provider(McpSyncClient client,
+            ToolContextToMcpMetaConverter converter) {
+        var info = new McpModernConnectionInfo("remediation",
+                new Implementation("reference-host", null, "1", null, null, null));
+        return SyncModernMcpToolCallbackProvider.builder()
+            .connection(SyncModernMcpConnection.shared(info, client))
+            .toolContextToMcpMetaConverter(converter)
+            .build();
+    }
+
+    private static List<String> toolResponses(ScriptedChatModel model) {
+        return model.prompts.getLast()
+            .getInstructions()
+            .stream()
+            .filter(ToolResponseMessage.class::isInstance)
+            .map(ToolResponseMessage.class::cast)
+            .flatMap(message -> message.getResponses().stream())
+            .map(ToolResponseMessage.ToolResponse::responseData)
+            .toList();
+    }
+
     @Test
     void should_carry_the_user_token_in_the_header_only_when_the_model_decides_to_call_a_tool() {
         // Arrange
         var userToken = operatorToken();
         var requestBodies = new CopyOnWriteArrayList<String>();
-        var transport = HttpClientStreamableHttpTransport.builder("http://localhost:" + port)
-            .endpoint("/mcp")
-            .httpRequestCustomizer((builder, method, uri, body, context) -> {
-                requestBodies.add(body == null ? "" : body);
-                // The closing of the MCP session (a DELETE) is not made on the calling thread, so the context provider
-                // is not consulted: this host falls back to the token of the session it is closing, otherwise the
-                // session would stay open on the server and delay its graceful shutdown.
-                var token = context.get("user-token") != null ? context.get("user-token") : userToken;
-                if (token != null) {
-                    builder.header("Authorization", "Bearer " + token);
-                }
-            })
-            .build();
-        // The user's session is on this thread for the whole conversation, including the closing of the MCP session
-        // (the DELETE of the session is authenticated like any other request).
+        var model = new ScriptedChatModel();
         USER_TOKEN.set(userToken);
-        try (var mcpClient = McpClient.sync(transport)
-            .requestTimeout(Duration.ofSeconds(15))
-            // read on the calling thread, before each call: the token never goes through the model
-            .transportContextProvider(() -> USER_TOKEN.get() == null ? McpTransportContext.EMPTY
-                    : McpTransportContext.create(Map.of("user-token", USER_TOKEN.get())))
-            .build()) {
-            var provider = SyncMcpToolCallbackProvider.builder()
-                .mcpClients(mcpClient)
-                // the tool context must never become "_meta" of the MCP request
-                .toolContextToMcpMetaConverter(ToolContextToMcpMetaConverter.noOp())
+        try {
+            var mcpClient = hostClient(requestBodies, null);
+            var provider = provider(mcpClient, ToolContextToMcpMetaConverter.noOp());
+            var options = ToolCallingChatOptions.builder()
+                .toolCallbacks(provider.getToolCallbacks())
+                .toolContext(Map.of("tenant", "acme"))
                 .build();
-            var model = new ScriptedChatModel();
 
             // Act
-            ChatResponse answer;
-            {
-                mcpClient.initialize();
-                var options = ToolCallingChatOptions.builder()
-                    .toolCallbacks(provider.getToolCallbacks())
-                    .toolContext(Map.of("tenant", "acme"))
-                    .build();
-                answer = model.call(new Prompt(List.<Message>of(new UserMessage("Please restart shop-api")), options));
-            }
+            var answer = model.call(new Prompt(List.<Message>of(new UserMessage("Please restart shop-api")), options));
 
-            // Assert: the tool ran for the user (dry-run answer), through the real server
-            var toolResponses = model.prompts.getLast()
-                .getInstructions()
-                .stream()
-                .filter(ToolResponseMessage.class::isInstance)
-                .map(ToolResponseMessage.class::cast)
-                .flatMap(message -> message.getResponses().stream())
-                .toList();
-            assertThat(toolResponses).hasSize(1);
-            assertThat(toolResponses.getFirst().responseData()).contains("DRY_RUN");
+            // Assert: the tool ran for the user (dry-run answer), through the real server, on the MODERN protocol
+            assertThat(toolResponses(model)).hasSize(1);
+            assertThat(toolResponses(model).getFirst()).contains("DRY_RUN");
             assertThat(answer.getResult().getOutput().getText()).isEqualTo("The restart was requested.");
+            assertThat(requestBodies).anyMatch(body -> body.contains("\"method\":\"tools/call\""))
+                .noneMatch(body -> body.contains("\"method\":\"initialize\""));
         }
         finally {
             USER_TOKEN.remove();
         }
 
-        // ... the token is nowhere the model could see it
+        // ... the token is nowhere the model could see it, nor in the MCP requests (so not in _meta)
         for (var request : requestBodies) {
             assertThat(request).as("body of an MCP request").doesNotContain(userToken);
         }
-        assertThat(requestBodies).anyMatch(body -> body.contains("tools/call"));
         assertThat(requestBodies).noneMatch(body -> body.contains("tenant"));
+        assertThat(model.prompts.stream().flatMap(prompt -> prompt.getInstructions().stream()).map(Object::toString))
+            .noneMatch(text -> text.contains(userToken) || text.contains("eyJ"));
         // ... the server did exchange the token for its own backend call (dry-run: no call to the target itself)
         assertThat(targetRequests()).isEmpty();
         assertThat(tokenRequests()).hasSize(1);
@@ -136,29 +154,47 @@ class ReferenceHostIT extends AbstractToolFlowIT {
     }
 
     @Test
-    void should_prove_that_the_prompt_never_contains_the_token_when_the_conversation_is_recorded() {
-        // Arrange
+    void should_show_what_the_no_op_converter_prevents_when_the_default_converter_sends_the_tool_context() {
+        // Arrange: a negative control. With Spring AI's DEFAULT converter, everything in the ToolContext goes to the
+        // _meta of the MCP request; with noOp() (used above) nothing does.
         var userToken = operatorToken();
+        var requestBodies = new CopyOnWriteArrayList<String>();
         var model = new ScriptedChatModel();
-        var transport = HttpClientStreamableHttpTransport.builder("http://localhost:" + port)
-            .endpoint("/mcp")
-            .httpRequestCustomizer((builder, method, uri, body, context) -> builder.header("Authorization",
-                    "Bearer " + userToken))
-            .build();
-        try (var mcpClient = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(15)).build()) {
-            mcpClient.initialize();
-            var provider = SyncMcpToolCallbackProvider.builder().mcpClients(mcpClient).build();
+        USER_TOKEN.set(userToken);
+        try {
+            var provider = provider(hostClient(requestBodies, null), ToolContextToMcpMetaConverter.defaultConverter());
             var options = ToolCallingChatOptions.builder()
                 .toolCallbacks(provider.getToolCallbacks())
+                .toolContext(Map.of("tenant", "acme"))
                 .build();
 
             // Act
             model.call(new Prompt(List.<Message>of(new UserMessage("Please restart shop-api")), options));
         }
+        finally {
+            USER_TOKEN.remove();
+        }
+
+        // Assert
+        assertThat(requestBodies).anyMatch(body -> body.contains("tenant") && body.contains("acme"));
+    }
+
+    @Test
+    void should_prove_that_the_prompt_never_contains_the_token_when_the_conversation_is_recorded() {
+        // Arrange
+        var userToken = operatorToken();
+        var model = new ScriptedChatModel();
+        var requestBodies = new CopyOnWriteArrayList<String>();
+        var provider = provider(hostClient(requestBodies, () -> userToken), ToolContextToMcpMetaConverter.noOp());
+        var options = ToolCallingChatOptions.builder().toolCallbacks(provider.getToolCallbacks()).build();
+
+        // Act
+        model.call(new Prompt(List.<Message>of(new UserMessage("Please restart shop-api")), options));
 
         // Assert: every message of every prompt sent to the model, tool results included
         assertThat(model.prompts).isNotEmpty();
         assertThat(model.prompts.stream().flatMap(prompt -> prompt.getInstructions().stream()).map(Object::toString))
             .noneMatch(text -> text.contains(userToken) || text.contains(downstreamToken) || text.contains("eyJ"));
+        assertThat(requestBodies).noneMatch(body -> body.contains(userToken));
     }
 }

@@ -122,16 +122,19 @@ class ArchitectureTest {
                 JavaClass.Predicates.equivalentTo(RestClient.class)))
             .and(JavaCall.Predicates.target(HasName.Predicates.nameMatching("create|builder"))));
 
-    // The MCP tools get their identity from the security context, never from the protocol: no _meta, no transport
-    // context, no exchange, no request context in the code of this server.
+    // The MCP tools get their identity from the security context, never from the protocol: this server's code does not
+    // touch the SDK at all (io.modelcontextprotocol: transport context, exchange, request context, _meta of any
+    // protocol revision), and from Spring AI's annotations it only uses @McpTool and @McpToolParam (not McpMeta,
+    // McpProgressToken or the request contexts).
     @ArchTest
     static final ArchRule identityDoesNotComeFromTheMcpProtocol = noClasses()
-        .should().dependOnClassesThat().haveFullyQualifiedName("org.springframework.ai.mcp.annotation.McpMeta")
-        .orShould().dependOnClassesThat().haveFullyQualifiedName("io.modelcontextprotocol.common.McpTransportContext")
-        .orShould().dependOnClassesThat().haveFullyQualifiedName("io.modelcontextprotocol.server.McpSyncServerExchange")
-        .orShould().dependOnClassesThat().haveFullyQualifiedName(
-                "org.springframework.ai.mcp.annotation.context.McpSyncRequestContext")
-        .orShould().dependOnClassesThat().haveFullyQualifiedName("io.modelcontextprotocol.spec.McpSchema$CallToolRequest");
+        .should().dependOnClassesThat().resideInAPackage("io.modelcontextprotocol..")
+        .orShould().dependOnClassesThat(JavaClass.Predicates.resideInAPackage("org.springframework.ai.mcp.annotation..")
+            .and(com.tngtech.archunit.base.DescribedPredicate.not(JavaClass.Predicates.belongToAnyOf(McpTool.class,
+                    org.springframework.ai.mcp.annotation.McpToolParam.class,
+                    // the default values of @McpTool's own members, not something this server uses
+                    org.springframework.ai.mcp.annotation.context.DefaultMetaProvider.class,
+                    org.springframework.ai.mcp.annotation.context.MetaProvider.class))));
 
     @ArchTest
     static final ArchRule toolsLiveOnlyInTheMcpAdapter = methods()
