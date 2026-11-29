@@ -1,0 +1,15 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "GET",
+    "urlPath": "/services/shop-api/status",
+    "headers": {
+      "Authorization": { "matches": "Bearer [A-Za-z0-9._~+/=-]{20,}" }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": { "state": "RUNNING", "replicas": 3 }
+  }
+}

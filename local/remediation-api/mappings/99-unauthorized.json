@@ -1,0 +1,15 @@
+{
+  "priority": 5,
+  "request": {
+    "method": "ANY",
+    "urlPattern": ".*"
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": "Bearer realm=\"remediation-api\"",
+      "Content-Type": "application/json"
+    },
+    "jsonBody": { "error": "missing or malformed bearer token" }
+  }
+}

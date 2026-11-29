@@ -1,0 +1,101 @@
+# Local Keycloak + fake third-party service for the remediation MCP server (POC, local/test use only).
+#
+#   cd local/keycloak && cp .env.example .env
+#   docker compose up -d --wait                      # Keycloak (realm "remediation") + WireMock fake API
+#   ./smoke.sh                                       # password grant + token exchange checks
+#   docker compose --profile app up -d --build       # optional: the MCP server itself, in a container
+#
+# Ports (127.0.0.1 only): Keycloak 8180, fake third party 8090, MCP server 8081 (profile "app").
+# 8080 and 8089 are taken by the monitoring agent and its demo (../../docker-compose.yaml).
+#
+# ISSUER TRAP. A token obtained from the host (http://localhost:8180) and a request made from
+# inside this network (http://keycloak:8080) reach the same server under two different host names.
+# With dynamic hostnames the "iss" claim would follow the request URL and the two would not match
+# (token exchange: "Invalid token"; JWT validation in the MCP server: issuer mismatch). So the
+# frontend URL is pinned with KC_HOSTNAME: "iss" is always http://localhost:8180/realms/remediation,
+# whoever asks. The MCP server container then validates "iss" against that value
+# (KEYCLOAK_ISSUER_URI) but fetches keys and exchanges tokens through the internal name
+# (KEYCLOAK_JWK_SET_URI, KEYCLOAK_TOKEN_URI). Details and sources: README.md.
+name: remediation-mcp
+
+services:
+  keycloak:
+    # quay.io is the documented source (RELEASES.md of the Keycloak repository). If quay.io is not
+    # reachable from your network, use the Docker Hub copy of the same tag: set
+    # KEYCLOAK_IMAGE=docker.io/keycloak/keycloak:26.8.2 in .env.
+    image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.2}
+    # start-dev: HTTP, embedded H2 database, no production hardening. POC only.
+    # --import-realm reads data/import/*-realm.json at startup and replaces ${VAR} placeholders by
+    # environment variables (hence MCP_CLIENT_SECRET below). An existing realm is never overwritten:
+    # run "docker compose down -v" after changing the realm file.
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_HOSTNAME: http://localhost:8180
+      KC_HEALTH_ENABLED: "true"
+      # Plain HTTP on the management port (9000) so that the health check below needs no TLS.
+      KC_HTTP_MANAGEMENT_SCHEME: http
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      # Without this variable the realm import would keep the literal text "${MCP_CLIENT_SECRET}" as the secret.
+      MCP_CLIENT_SECRET: ${MCP_CLIENT_SECRET:?set MCP_CLIENT_SECRET (see .env.example)}
+    ports:
+      - "127.0.0.1:8180:8080"
+    volumes:
+      # Single canonical realm file, also used by the Testcontainers ITs of the module.
+      - ./realm:/opt/keycloak/data/import:ro
+    healthcheck:
+      # The Keycloak image has no curl: plain bash TCP redirection on the management port.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000
+          && printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          && read -r status <&3
+          && [[ "$$status" == *' 200 '* ]]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+  # Fake third-party service (stubs in ../remediation-api/mappings). Every route needs a
+  # "Authorization: Bearer ..." header, otherwise 401. Admin API: http://localhost:8090/__admin
+  # WireMock 3.13.2 = latest stable tag on Docker Hub on 2026-11-29 (4.0.0-beta.* are betas).
+  remediation-api:
+    image: wiremock/wiremock:3.13.2
+    ports:
+      - "127.0.0.1:8090:8080"
+    volumes:
+      - ../remediation-api:/home/wiremock:ro
+
+  # Optional: the MCP server, built from remediation-mcp-server/Dockerfile (compose profile "app").
+  # Build context = repository root (the Maven wrapper lives there).
+  mcp-server:
+    profiles: ["app"]
+    build:
+      context: ../..
+      dockerfile: remediation-mcp-server/Dockerfile
+    depends_on:
+      keycloak:
+        condition: service_healthy
+      remediation-api:
+        condition: service_started
+    read_only: true
+    tmpfs:
+      - /tmp
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      SERVER_PORT: "8081"
+      # "iss" check only: the string is compared with the token claim, it is never fetched
+      # because a jwk-set-uri is given.
+      KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/remediation
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/remediation/protocol/openid-connect/certs
+      KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/remediation/protocol/openid-connect/token
+      MCP_CLIENT_SECRET: ${MCP_CLIENT_SECRET:?set MCP_CLIENT_SECRET (see .env.example)}
+      REMEDIATION_TARGET_BASE_URL: http://remediation-api:8080
+      # dry-run stays on by default: authentication, policy, audit and token exchange run, the
+      # mutating call to the third party does not. Set REMEDIATION_DRY_RUN=false in .env to test it.
+      REMEDIATION_DRY_RUN: ${REMEDIATION_DRY_RUN:-true}
+      REMEDIATION_SERVICES: ${REMEDIATION_SERVICES:-shop-api,billing-api}
