@@ -527,6 +527,14 @@ NetworkPolicy, using the `prometheus.io/*` annotations or a `ServiceMonitor`.
 >   `mcp-server-app-smoke` built the server's container from `remediation-mcp-server/Dockerfile`, started it with
 >   the Compose profile `app` and ran 21 checks of `local/keycloak/app-smoke.py` against it, 0 failed.
 >   `mcp-server-docker` (image build) was green too.
+> - **GitHub Actions, [run 46275886634](https://github.com/McKratt/execution-agent/actions/runs/46275886634)**
+>   (commit be9d9bc, `workflow_dispatch`; the server defaults to the revision 2026-07-28): all 6 jobs green. In `mcp-server`:
+>   Surefire 131 and Failsafe 110 tests, 0 failures, **0 skipped**, among them `RealmTokenExchangeIT` (9 of 9) and
+>   `RemediationWithKeycloakIT` (7 of 7) against a real Keycloak 26.8.2, `ModernProtocolIT` (12), `StreamableFallbackIT` (10) and
+>   `ReferenceHostIT` (3); the step "Keycloak ITs ran" (skipped, failures and errors all 0) and the JWT scan (28 output files) passed.
+>   `keycloak-realm-smoke`: 37 checks, 0 failed. `mcp-server-app-smoke`: the container, built from the Dockerfile, passed 22
+>   checks of `app-smoke.py` on the default protocol, 0 failed: `server/discover` declared `2026-07-28`, and no response carried a
+>   `Mcp-Session-Id`. `mcp-server-docker` and the agent's jobs green.
 > - **Scope of that evidence.** One run on one commit, with a fake third party (WireMock). It shows that this
 >   proof of concept behaves as described in those tests; it says nothing about production use, a real
 >   third-party service, a real model platform or load. The earlier runs, including three that failed for real
@@ -835,7 +843,8 @@ stay reserved for the agent and its demo.
    the `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers, a `server/discover` check
    (`supportedVersions` contains `2026-07-28`) and a check that no response carries `Mcp-Session-Id`. The author ran that
    version only against the real jar with a throw-away fake Keycloak and fake third party, in a sandbox: 22 checks passed. Its run
-   in CI against the container is reported in the CI section below. For reference, the **previous** version of the script,
+   in CI against the container passed 22 checks, 0 failed, in [run 46275886634](https://github.com/McKratt/execution-agent/actions/runs/46275886634) (commit be9d9bc): the same checks as below on the
+   default protocol, plus `server/discover` and the absence of `Mcp-Session-Id`. For reference, the **previous** version of the script,
    with the then-default `STREAMABLE` protocol, ran in the CI job `mcp-server-app-smoke` of run 46263594900 (21 checks, 0 failed):
    health `UP`; `POST /mcp` without a token 401 with `resource_metadata`; the protected resource metadata 200; the tokens of
    `other-app` and of `rogue-app` (right audience, wrong `azp`) 401; for alice, `initialize`, `tools/list` (four tools),
@@ -994,7 +1003,8 @@ nothing. In CI at the earlier commit 1f1e94d (run 46263594900, with Docker, prot
   CI sets that property. In run 46263594900 (commit 1f1e94d, protocol `STREAMABLE` then) both ran against a real Keycloak 26.8.2 with
   nothing skipped (9 of 9 and 7 of 7), and the CI step that reads their reports (`tests > 0`, `skipped = failures = errors = 0`)
   was green. They have since been rewritten for the default protocol (a modern client, which connects lazily, so the first
-  request is the 401 case); they have **not been run locally** (no Docker).
+  request is the 401 case); they cannot run locally (no Docker), and in [run 46275886634](https://github.com/McKratt/execution-agent/actions/runs/46275886634) (commit be9d9bc, protocol `MODERN`) they ran with
+  nothing skipped: 9 of 9 and 7 of 7.
 - Test output goes to files (`target/*-reports/*-output.txt`), which CI scans for JWTs.
 
 ### CI
@@ -1014,7 +1024,8 @@ In `mcp-server` the steps "Check that the Keycloak ITs ran" (`RealmTokenExchange
 scanned, no match) passed. Earlier runs failed for real reasons, kept in
 [`docs/API-NOTES.md`](docs/API-NOTES.md#107-ci-runs-and-what-they-showed): 46259739625 (a test of the work in
 progress), 46261616816 (HTTP/1.1, below) and 46263139257 (a realm description of 275 characters over Keycloak's
-255-character column limit, so Keycloak did not start).
+255-character column limit, so Keycloak did not start). The latest run, [run 46275886634](https://github.com/McKratt/execution-agent/actions/runs/46275886634) (commit be9d9bc, the revision-2026-07-28 default),
+had all six jobs green; its figures are at the top of this section. It is the only run on that protocol.
 
 ### Limitations specific to this server
 
@@ -1028,8 +1039,8 @@ In short:
 - **Hosts of an earlier MCP revision are refused by default.** The default protocol, the revision 2026-07-28 (Spring AI
   `protocol: MODERN`), is not dual-era: a classic `initialize` gets HTTP 400 / `-32022`. Whether a real host speaks 2026-07-28 is
   **not known** (the Anthropic connector documentation links to 2025-11-25; compatibility **not verified**). Such a host needs
-  `REMEDIATION_MCP_PROTOCOL=STREAMABLE`. Not proven: the 16 real-Keycloak tests and the container smoke test on the default
-  protocol (see the CI section), any real host, `Origin` validation, and the client auto-configuration for the 2026-07-28 revision.
+  `REMEDIATION_MCP_PROTOCOL=STREAMABLE`. Not proven: any real host, `Origin` validation, and the client auto-configuration for the
+  2026-07-28 revision. (The real-Keycloak tests and the container smoke on the default protocol passed in CI, run 46275886634.)
 - **Spring AI 2.1.0 modern transport does not restart.** `ModernTransportLifecycle.stop()` sets `closing=true` and `start()` never
   resets it: after a stop/start of the application context (for example a container pause and restore), the server answers
   HTTP 503 for good. Found through test-context caching, where Spring Framework pauses a cached context (stack read by the author);
@@ -1068,7 +1079,7 @@ In short:
   (wiremock issues #2637 and #3577, cited there, not re-read here). Whether a real, non-WireMock third party would
   suffer from it is **not established**; HTTP/1.1 makes the question moot.
 - **The MCP revision 2026-07-28 and the Anthropic connector** are not known to work together (compatibility is **unknown**);
-  the default protocol is tested here with a fake Keycloak, and not yet with the real-Keycloak classes (see above).
+  the default protocol is tested here with a fake Keycloak, with the real-Keycloak classes and with the container in CI, but never with a real host.
 - **Keycloak has no LTS**; only the latest minor version receives fixes.
 - **The `typ` header of Keycloak access tokens** (the JOSE header, which Spring's `JwtTypeValidator` accepts if it is
   `JWT` or absent): `RealmTokenExchangeIT` asserts exactly that on a real token and passed in runs 46261616816 and 46263594900, so
