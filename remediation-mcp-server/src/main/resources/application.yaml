@@ -1,0 +1,102 @@
+# Remediation MCP server - main configuration.
+# Everything that differs per environment is an environment-variable placeholder. The secret has NO default: the
+# server refuses to start without MCP_CLIENT_SECRET.
+
+server:
+  port: 8081
+  # Graceful shutdown (Spring Boot 4 default, stated explicitly): on SIGTERM running requests complete.
+  shutdown: graceful
+
+spring:
+  application:
+    name: remediation-mcp-server
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # The issuer is checked against the "iss" claim (strict equality). The default is the one of the local
+          # compose, whose KC_HOSTNAME is http://localhost:8180: with 127.0.0.1 every token would be refused.
+          # The keys come from jwk-set-uri when it is set (it can be an internal URL while the issuer is the
+          # public one), else from OIDC discovery.
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8180/realms/remediation}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:}
+          # The token must have been issued for this server ("aud" contains it).
+          audiences:
+            - remediation-mcp-server
+
+  ai:
+    mcp:
+      server:
+        name: remediation-mcp-server
+        version: 0.0.1
+        # MODERN (MCP revision 2026-07-28: no initialize, no session, one HTTP POST per message) is the default.
+        # REMEDIATION_MCP_PROTOCOL=STREAMABLE selects the previous protocol (revision 2025-11-25, with sessions), for
+        # a host that does not speak MODERN. Whether a given host speaks MODERN is not known here.
+        protocol: ${REMEDIATION_MCP_PROTOCOL:MODERN}
+        # Synchronous: tools run on the request thread, where the security context lives.
+        type: SYNC
+        # Settings of the protocol that is NOT in use are ignored by Spring AI: both endpoints are the same path.
+        streamable-http:
+          mcp-endpoint: /mcp
+        modern:
+          mcp-endpoint: /mcp
+          # No server-initiated stream (subscriptions/listen): this server never notifies a change of its tools, and
+          # an open stream would hold the graceful shutdown.
+          subscriptions: false
+          max-request-size: 64KB
+        # Do not publish the ToolCallback beans of the application as MCP tools (there is none; kept off on purpose).
+        tool-callback-converter: false
+
+# Loggers that would print a token if they were set to DEBUG or TRACE: pinned at INFO on purpose, and the tests
+# prove what happens otherwise (NoTokenLeakIT). Never lower them in production.
+#  - io.modelcontextprotocol: prints every received JSON-RPC message, arguments included, at DEBUG;
+#  - org.springframework.ai.mcp: same family;
+#  - org.springframework.web.client: prints request bodies at DEBUG (the form of a token exchange, if it were sent
+#    as a form map; the exchange of this server is streamed, but a future change must not rely on that).
+logging:
+  level:
+    io.modelcontextprotocol: INFO
+    org.springframework.ai.mcp: INFO
+    org.springframework.web.client: INFO
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Only the health endpoint: no env, configprops, heapdump or httpexchanges.
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+remediation:
+  # Dry run is a deployment setting, never a tool parameter. true: the whole chain runs (identity, policy,
+  # cooldown, audit, token exchange) except the call that changes the target service.
+  dry-run: ${REMEDIATION_DRY_RUN:true}
+  # Allowlist of the services that can be managed (comma-separated in the environment variable).
+  services: ${REMEDIATION_SERVICES:shop-api,billing-api}
+  max-replicas: 10
+  cooldown: PT1M
+  rate-limit:
+    max-calls: 20
+    window: PT1M
+  idp:
+    # RFC 8693 token exchange: the confidential client of this server and the audience of the exchanged token.
+    token-uri: ${KEYCLOAK_TOKEN_URI:http://127.0.0.1:8180/realms/remediation/protocol/openid-connect/token}
+    client-id: remediation-mcp-server
+    client-secret: ${MCP_CLIENT_SECRET:}
+    target-audience: remediation-api
+    # Clients (claim "azp") whose tokens are accepted.
+    authorized-parties:
+      - frontend
+    connect-timeout: PT2S
+    read-timeout: PT5S
+  target:
+    base-url: ${REMEDIATION_TARGET_BASE_URL:http://127.0.0.1:8090}
+    connect-timeout: PT2S
+    read-timeout: PT5S

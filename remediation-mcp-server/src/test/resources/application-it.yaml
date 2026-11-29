@@ -1,0 +1,23 @@
+# Profile of the use case tests (@IntegrationTest). The base URLs come from the two WireMock servers.
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${keycloak.base-url}/realms/remediation
+          jwk-set-uri: ${keycloak.base-url}/realms/remediation/protocol/openid-connect/certs
+
+remediation:
+  idp:
+    token-uri: ${keycloak.base-url}/realms/remediation/protocol/openid-connect/token
+    # Not a real secret: it only has to be recognised if it ever shows up in an output.
+    client-secret: it-client-secret-0000-not-real
+  target:
+    read-timeout: PT3S
+
+logging:
+  level:
+    # The fake servers (WireMock) print every request they receive, headers and body included, which are the tokens
+    # under test. That is the fake's log, not the server's: it is silenced so that the output of the tests only shows
+    # what the server itself writes (the CI greps the test output for JWTs).
+    WireMock: "OFF"

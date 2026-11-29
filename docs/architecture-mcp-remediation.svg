@@ -1,0 +1,222 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1232" width="1000" height="1232" role="img" aria-labelledby="t d">
+  <title id="t">Serveur MCP de remédiation : trajet du JWT</title>
+  <desc id="d">L'utilisateur obtient un jeton T1 auprès de Keycloak. T1 atteint le serveur MCP dans l'en-tête Authorization, par deux chemins d'hôte (plateforme de modèle, ou backend avec client MCP), sans jamais passer par le modèle. Le serveur valide T1, contrôle les droits, échange T1 contre un jeton T2 distinct auprès de Keycloak, puis appelle le service tiers avec T2. L'agent de monitoring existant reste dans une zone séparée.</desc>
+  <style>
+    :root {
+      --bg: #ffffff; --fg: #1b1f24; --muted: #57606a; --line: #6e7781;
+      --box: #f6f8fa; --new: #eef4ff; --old: #f0f0f0;
+      --t1: #0b62c4; --t2: #a14d00; --nv: #c0262d; --nvbg: #fff1f0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117; --fg: #e6edf3; --muted: #a0aab5; --line: #8b949e;
+        --box: #161b22; --new: #121c2e; --old: #1c2128;
+        --t1: #58a6ff; --t2: #f0883e; --nv: #ff7b72; --nvbg: #2d1517;
+      }
+    }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 14px; fill: var(--fg); }
+    .h  { font-size: 20px; font-weight: 700; }
+    .b  { font-weight: 700; }
+    .m  { fill: var(--muted); }
+    .c  { text-anchor: middle; }
+    .t1 { fill: var(--t1); font-weight: 700; }
+    .t2 { fill: var(--t2); font-weight: 700; }
+    .nv { fill: var(--nv); font-weight: 700; }
+    .bx   { fill: var(--box); stroke: var(--line); stroke-width: 1.5; }
+    .zn   { fill: var(--new); stroke: var(--line); stroke-width: 1.5; }
+    .old  { fill: var(--old); stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 3 4; }
+    .fr   { fill: none; stroke: var(--fg); stroke-width: 2; stroke-dasharray: 7 4; }
+    .l-t1 { fill: none; stroke: var(--t1); stroke-width: 2.5; }
+    .l-t2 { fill: none; stroke: var(--t2); stroke-width: 2.5; }
+    .l-fg { fill: none; stroke: var(--fg); stroke-width: 2; }
+    .bd   { fill: var(--bg); stroke: var(--fg); stroke-width: 1.5; }
+    .bd-t1 { fill: var(--bg); stroke: var(--t1); stroke-width: 2; }
+    .bd-t2 { fill: var(--bg); stroke: var(--t2); stroke-width: 2; }
+    .nvc  { fill: var(--nvbg); stroke: var(--nv); stroke-width: 2; }
+    .nvt  { fill: var(--nv); font-weight: 700; text-anchor: middle; }
+    .a-t1 { fill: var(--t1); } .a-t2 { fill: var(--t2); } .a-fg { fill: var(--fg); }
+  </style>
+  <defs>
+    <marker id="ar-t1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="a-t1" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ar-t2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="a-t2" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ar-fg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="a-fg" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+
+  <rect width="1000" height="1232" fill="var(--bg)"/>
+
+  <!-- Titre -->
+  <text class="h" x="20" y="30">Serveur MCP de remédiation : trajet du JWT, de l'utilisateur au service tiers</text>
+  <text class="m" x="20" y="52">Deux jetons distincts, jamais relayés : T1 (reçu) et T2 (échangé). Le modèle choisit l'outil, pas le jeton.</text>
+
+  <!-- Étape 1 : connexion PKCE -->
+  <path class="l-t1" d="M95,100 V82 H912 V200" marker-end="url(#ar-t1)"/>
+  <circle class="bd-t1" cx="330" cy="82" r="11"/><text class="c b" x="330" y="87">1</text>
+  <text class="m" x="352" y="108">connexion PKCE : l'utilisateur obtient T1</text>
+  <text class="m" x="352" y="126">T1 : aud = remediation-mcp-server</text>
+
+  <!-- Navigateur et backend de l'application tierce -->
+  <rect class="bx" x="20" y="100" width="150" height="60" rx="6"/>
+  <text class="c b" x="95" y="126">Navigateur</text>
+  <text class="c m" x="95" y="146">(frontend tiers)</text>
+  <path class="l-t1" d="M95,160 V200" marker-end="url(#ar-t1)"/>
+  <text class="t1" x="105" y="186">T1</text>
+
+  <rect class="bx" x="20" y="200" width="150" height="360" rx="6"/>
+  <text class="c b" x="95" y="226">Backend / BFF</text>
+  <text class="c b" x="95" y="244">de l'application</text>
+  <text class="c b" x="95" y="262">tierce</text>
+  <text class="c" x="95" y="300">garde T1 côté</text>
+  <text class="c" x="95" y="318">serveur</text>
+  <text class="c m" x="95" y="358">Reco : le backend,</text>
+  <text class="c m" x="95" y="376">pas le navigateur,</text>
+  <text class="c m" x="95" y="394">appelle le modèle</text>
+  <text class="c m" x="95" y="436">En (c), il porte</text>
+  <text class="c m" x="95" y="454">aussi le client MCP</text>
+
+  <!-- Chemin (a) : plateforme de modèle -->
+  <rect class="bx" x="260" y="200" width="220" height="155" rx="6"/>
+  <text class="b" x="272" y="228">(a) Plateforme de modèle</text>
+  <text class="m" x="370" y="244" text-anchor="middle">T1 en config, hors messages</text>
+  <rect class="fr" x="275" y="275" width="190" height="65" rx="8"/>
+  <text class="c b" x="370" y="302">Modèle (LLM)</text>
+  <text class="c" x="370" y="324">ne voit jamais T1</text>
+  <path class="l-t1" d="M170,252 H580" marker-end="url(#ar-t1)"/>
+  <circle class="bd-t1" cx="215" cy="252" r="11"/><text class="c b" x="215" y="257">2</text>
+  <circle class="bd-t1" cx="532" cy="252" r="11"/><text class="c b" x="532" y="257">3</text>
+  <circle class="nvc" cx="454" cy="200" r="11"/><text class="nvt" x="454" y="205">A</text>
+  <circle class="nvc" cx="480" cy="200" r="11"/><text class="nvt" x="480" y="205">B</text>
+  <text class="nv" x="260" y="377">hypothèse NON VÉRIFIÉE (A)</text>
+  <text class="nv" x="260" y="395">côté plateforme</text>
+
+  <!-- Chemin (c) : backend avec client MCP -->
+  <text class="b" x="260" y="428">(c) Backend + client MCP</text>
+  <rect class="fr" x="275" y="440" width="190" height="65" rx="8"/>
+  <text class="c b" x="370" y="467">Modèle (LLM)</text>
+  <text class="c" x="370" y="489">ne voit jamais T1</text>
+  <path class="l-fg" d="M170,472 H275" marker-start="url(#ar-fg)" marker-end="url(#ar-fg)"/>
+  <circle class="bd" cx="222" cy="472" r="11"/><text class="c b" x="222" y="477">2</text>
+  <text class="c m" x="222" y="458">tool_call</text>
+  <path class="l-t1" d="M170,540 H535 V285 H580" marker-end="url(#ar-t1)"/>
+  <circle class="bd-t1" cx="310" cy="540" r="11"/><text class="c b" x="310" y="545">3</text>
+  <text class="m" x="190" y="566">Authorization: Bearer T1,</text>
+  <text class="m" x="190" y="584">posé par le client MCP</text>
+
+  <!-- Serveur MCP -->
+  <rect class="zn" x="565" y="150" width="220" height="590" rx="8"/>
+  <text class="c b" x="675" y="175">Serveur MCP (NOUVEAU)</text>
+  <text class="c m" x="675" y="193">MCP 2026-07-28, sans session</text>
+
+  <rect class="bx" x="580" y="215" width="190" height="85" rx="6"/>
+  <text class="b" x="598" y="241">Valider T1</text>
+  <text x="598" y="259">signature (JWKS), iss,</text>
+  <text x="598" y="277">aud, exp, azp</text>
+  <circle class="bd" cx="580" cy="215" r="11"/><text class="c b" x="580" y="220">4</text>
+
+  <rect class="bx" x="580" y="320" width="190" height="85" rx="6"/>
+  <text class="b" x="598" y="346">Autoriser l'appel</text>
+  <text x="598" y="364">rôle, allowlist,</text>
+  <text x="598" y="382">cooldown, débit</text>
+  <circle class="bd" cx="580" cy="320" r="11"/><text class="c b" x="580" y="325">5</text>
+
+  <rect class="bx" x="580" y="425" width="190" height="85" rx="6"/>
+  <text class="b" x="598" y="451">Échange RFC 8693</text>
+  <text x="598" y="469"><tspan class="t1">T1</tspan> → <tspan class="t2">T2</tspan> (code manuel)</text>
+  <text x="598" y="487">sans scope, aud exact</text>
+  <circle class="bd" cx="580" cy="425" r="11"/><text class="c b" x="580" y="430">6</text>
+
+  <rect class="bx" x="580" y="530" width="190" height="85" rx="6"/>
+  <text class="b" x="598" y="556">Appeler le tiers</text>
+  <text x="598" y="574">Bearer <tspan class="t2">T2</tspan>, HTTP/1.1</text>
+  <text x="598" y="592">dry-run : pas de POST</text>
+  <circle class="bd" cx="580" cy="530" r="11"/><text class="c b" x="580" y="535">7</text>
+
+  <rect class="bx" x="580" y="635" width="190" height="85" rx="6"/>
+  <text class="b" x="598" y="661">Réponse fermée</text>
+  <text x="598" y="679">enum, jamais de jeton</text>
+  <text x="598" y="697">+ journal d'audit</text>
+  <circle class="bd" cx="580" cy="635" r="11"/><text class="c b" x="580" y="640">8</text>
+
+  <path class="l-fg" d="M675,300 V320" marker-end="url(#ar-fg)"/>
+  <path class="l-fg" d="M675,405 V425" marker-end="url(#ar-fg)"/>
+  <path class="l-fg" d="M675,510 V530" marker-end="url(#ar-fg)"/>
+  <path class="l-fg" d="M675,615 V635" marker-end="url(#ar-fg)"/>
+
+  <!-- Retour du résultat vers l'hôte, puis le modèle -->
+  <path class="l-fg" d="M580,690 H95 V560" marker-end="url(#ar-fg)"/>
+  <circle class="bd" cx="330" cy="690" r="11"/><text class="c b" x="330" y="695">8</text>
+  <text class="c m" x="330" y="716">résultat vers l'hôte, puis le modèle</text>
+
+  <!-- Keycloak -->
+  <rect class="bx" x="840" y="200" width="145" height="362" rx="6"/>
+  <text class="c b" x="912" y="223">Keycloak</text>
+  <text class="c m" x="912" y="241">26.8.2</text>
+  <rect class="zn" x="852" y="252" width="121" height="48" rx="5"/>
+  <text class="c b" x="912" y="272">JWKS</text>
+  <text class="c m" x="912" y="290">clés publiques</text>
+  <text class="c t1" x="912" y="334">Émet T1 :</text>
+  <text class="c" x="912" y="352">aud = remediation-</text>
+  <text class="c" x="912" y="370">mcp-server</text>
+  <rect class="zn" x="852" y="425" width="121" height="122" rx="5"/>
+  <text class="c b" x="912" y="450">Token exchange</text>
+  <text class="c m" x="912" y="468">RFC 8693</text>
+  <text class="c t2" x="912" y="494">Émet T2</text>
+  <text class="c m" x="912" y="512">aud exact</text>
+  <text class="c m" x="912" y="530">sans rôle</text>
+  <circle class="nvc" cx="973" cy="425" r="11"/><text class="nvt" x="973" y="430">C</text>
+
+  <path class="l-fg" d="M852,272 H770" marker-end="url(#ar-fg)"/>
+  <circle class="bd" cx="812" cy="272" r="11"/><text class="c b" x="812" y="277">4</text>
+  <path class="l-t1" d="M770,450 H852" marker-end="url(#ar-t1)"/>
+  <path class="l-t2" d="M852,490 H770" marker-end="url(#ar-t2)"/>
+  <circle class="bd" cx="812" cy="470" r="11"/><text class="c b" x="812" y="475">6</text>
+  <text class="c t1" x="800" y="443">T1</text>
+  <text class="c t2" x="800" y="510">T2</text>
+
+  <!-- Service tiers -->
+  <rect class="bx" x="840" y="580" width="145" height="116" rx="6"/>
+  <text class="c b" x="912" y="605">Service tiers</text>
+  <text class="c" x="912" y="623">remediation-api</text>
+  <text class="c m" x="912" y="641">doit valider aud :</text>
+  <text class="c m" x="912" y="659">le faux tiers du POC</text>
+  <text class="c m" x="912" y="677">ne le fait pas</text>
+  <path class="l-t2" d="M770,590 H840" marker-end="url(#ar-t2)"/>
+  <circle class="bd-t2" cx="805" cy="590" r="11"/><text class="c b" x="805" y="595">7</text>
+
+  <!-- Zones séparées -->
+  <rect class="old" x="20" y="765" width="460" height="80" rx="8"/>
+  <text class="b" x="36" y="790">Agent de monitoring existant (inchangé)</text>
+  <text class="m" x="36" y="810">Zone de confiance séparée : n'appelle pas ce serveur.</text>
+  <text class="m" x="36" y="830">D5 : son LLM propose, n'agit jamais.</text>
+
+  <rect class="old" x="500" y="765" width="485" height="80" rx="8"/>
+  <text class="b" x="516" y="790">Hypothèse H3 (limite assumée)</text>
+  <text class="m" x="516" y="810">Le JWT de l'appli tierce vient du même realm Keycloak.</text>
+  <text class="m" x="516" y="830">Autre IdP : JWT authorization grant ou brokering.</text>
+
+  <!-- Étapes 1 à 3 -->
+  <text class="b" x="20" y="880">Étapes 1 à 3 (les étapes 4 à 8 sont décrites dans le serveur)</text>
+  <text x="20" y="904"><tspan class="b">1</tspan>  L'utilisateur se connecte à Keycloak (PKCE) et obtient T1, aud = remediation-mcp-server.</text>
+  <text x="20" y="926"><tspan class="b">2</tspan>  (a) Le backend appelle la plateforme ; T1 est déclaré dans la config du serveur MCP, hors messages.</text>
+  <text x="45" y="946">(c) Le backend appelle le modèle sans T1 ; le modèle répond par un tool_call.</text>
+  <text x="20" y="968"><tspan class="b">3</tspan>  POST /mcp avec Authorization: Bearer T1, posé par la plateforme (a) ou par le client MCP (c).</text>
+
+  <text x="45" y="990">Révision 2026-07-28 (défaut) : un POST par message, ni initialize ni Mcp-Session-Id ; repli STREAMABLE.</text>
+
+  <!-- Légende -->
+  <text class="b" x="20" y="1030">Légende</text>
+  <path class="l-t1" d="M20,1052 H70" marker-end="url(#ar-t1)"/>
+  <text x="82" y="1057"><tspan class="t1">T1</tspan> : jeton reçu, aud = remediation-mcp-server</text>
+  <path class="l-t2" d="M20,1078 H70" marker-end="url(#ar-t2)"/>
+  <text x="82" y="1083"><tspan class="t2">T2</tspan> : jeton échangé, aud = remediation-api seul</text>
+  <rect class="fr" x="520" y="1043" width="50" height="18" rx="5"/>
+  <text x="582" y="1057">frontière : le modèle ne voit jamais le jeton</text>
+  <circle class="nvc" cx="545" cy="1074" r="11"/><text class="nvt" x="545" y="1079">?</text>
+  <text x="582" y="1083">NON VÉRIFIÉ ou non fait, voir A à D</text>
+
+  <!-- Points non vérifiés -->
+  <text class="nv" x="20" y="1122">Points NON VÉRIFIÉS ou NON FAITS</text>
+  <text x="20" y="1146"><tspan class="nv">A</tspan>  Plateforme : jeton envoyé en en-tête et invisible du modèle (la doc Anthropic ne le dit pas).</text>
+  <text x="20" y="1166"><tspan class="nv">B</tspan>  Compatibilité du connecteur Anthropic avec la révision 2026-07-28 (défaut du serveur) : inconnue.</text>
+  <text x="20" y="1186"><tspan class="nv">C</tspan>  Downscoping Keycloak (downscope-assertion-grant-enforcer) : non fait, absent du realm.</text>
+  <text x="20" y="1206"><tspan class="nv">D</tspan>  Hôtes d'une révision antérieure : refusés par défaut (non dual-era). Repli : REMEDIATION_MCP_PROTOCOL=STREAMABLE.</text>
+</svg>

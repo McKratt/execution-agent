@@ -1,4 +1,6 @@
-# Only mvnw, .mvn/, pom.xml and src/ are needed to build the image.
+# Only mvnw, .mvn/, pom.xml and src/ are needed to build the agent image; the MCP server image
+# (remediation-mcp-server/Dockerfile, root build context) also needs remediation-mcp-server/pom.xml
+# and remediation-mcp-server/src/.
 .git/
 .github/
 .idea/
@@ -6,6 +8,8 @@
 *.iml
 .DS_Store
 target/
+# Patterns are relative to the context root: "target/" above does not match the module's target/.
+remediation-mcp-server/target/
 docs/
 k8s/
 local/

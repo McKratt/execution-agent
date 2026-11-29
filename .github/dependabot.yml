@@ -22,6 +22,32 @@ updates:
     schedule:
       interval: weekly
 
+  # Remediation MCP server (independent module, own POM and Dockerfile).
+  - package-ecosystem: maven
+    directory: /remediation-mcp-server
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      spring-boot:
+        patterns:
+          - "org.springframework.boot*"
+      spring-ai:
+        patterns:
+          - "org.springframework.ai*"
+    ignore:
+      # Pinned to 3.0.8 in dependencyManagement of the module POM: it is the version declared by the
+      # MCP Java SDK, and WireMock (test scope) would otherwise drag in 1.5.9, which breaks the SDK at
+      # start-up (NoClassDefFoundError com.networknt.schema.dialect.Dialects). The version follows the
+      # SDK: bump it by hand together with spring-ai, after checking the SDK's own declaration.
+      # Grouping would not help: a lone bump could not be validated against the SDK by CI alone.
+      - dependency-name: "com.networknt:json-schema-validator"
+
+  - package-ecosystem: docker
+    directory: /remediation-mcp-server
+    schedule:
+      interval: weekly
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

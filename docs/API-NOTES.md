@@ -379,3 +379,255 @@ See `docs/REVIEW.md` for the review itself. Sources: the same release-tag checko
 - `ApplyGuardrail` `source = OUTPUT` exists (`GuardrailContentSource`: `INPUT | OUTPUT`, service
   model) [verified]; which guardrail policies apply to `OUTPUT` (output content filters,
   sensitive-information filters) [unverified: AWS documentation not re-read].
+
+## 10. Remediation MCP server: versions and facts (verified 2026-11-29)
+
+Used by section 8 of [`ARCHITECTURE.md`](ARCHITECTURE.md) and by the README section "Remediation MCP server".
+Same legend as above, plus **[verified by run]**: executed in a research PoC (Boot 4.2.0, Spring AI 2.1.0, JDK 21,
+not on the `remediation-mcp-server` module, not on JDK 25). Shallow checkouts of the release tags were used for the
+source reads (keycloak `26.8.2`, spring-security `7.2.0`, spring-boot `v4.2.0`, spring-ai `v2.1.0`), and the
+MCP specification was read in the `main` branch of the `modelcontextprotocol/modelcontextprotocol` repository
+(`keycloak.org`, `quay.io`, `docs.spring.io`, `modelcontextprotocol.io`, the RFC sites and `docs.aws.amazon.com`
+were not reachable from the authoring sandbox). No RFC was read at the source: what is said about RFC 8693, 8707
+and 9728 comes from the MCP specification and the Keycloak and Spring documentation. The module's own tests were run afterwards: locally on JDK 25 (131 unit and 90 integration tests, 0 failures,
+16 skipped for lack of Docker), and in GitHub Actions run 46263594900 (commit 1f1e94d, all jobs green; the history of runs is in 10.7), which
+exercised a real Keycloak 26.8.2. Statements below say which source backs them.
+
+### 10.1 Versions
+
+| Item | Version | Status | Source |
+|---|---|---|---|
+| Keycloak | **26.8.2** (2026-11-05) | [verified] Maven Central `release` = 26.8.2; last semver tag; Docker Hub `latest` has the same digest as `26.8.2`. No LTS: only the latest minor version is supported | https://repo1.maven.org/maven2/org/keycloak/keycloak-core/maven-metadata.xml , `git ls-remote --tags https://github.com/keycloak/keycloak` , https://hub.docker.com/v2/repositories/keycloak/keycloak/tags , https://github.com/keycloak/keycloak/blob/26.8.2/RELEASES.md |
+| Keycloak image `quay.io/keycloak/keycloak:26.8.2` (default of the `keycloak.image` property) | 26.8.2 | [verified by run] Docker Compose pulled it in the jobs `keycloak-realm-smoke` and `mcp-server-app-smoke` of run 46263594900 (log lines `Image quay.io/keycloak/keycloak:26.8.2 Pulling` and `Pulled`), and both passed on it. The job `mcp-server` of that run passed no override (`KEYCLOAK_IMAGE` empty), so Testcontainers used the same default; the Testcontainers log line `tc.quay.io/keycloak/keycloak:26.8.2` appears in the logs of run 46263139257. (From the authoring sandbox the tag could not be tested: quay.io answered HTTP 403.) | https://github.com/McKratt/execution-agent/actions/runs/46263594900 ; `RELEASES.md` and `docs/guides/server/containers.adoc` at tag 26.8.2 |
+| Keycloak image `docker.io/keycloak/keycloak:26.8.2` (fallback) | 26.8.2 | [verified] the tag exists on Docker Hub. [unverified] that it was ever pulled or run by this project (CI used quay.io), and that Docker Hub is an official mirror | https://hub.docker.com/v2/repositories/keycloak/keycloak/tags |
+| Spring Boot | 4.2.0 | [verified] see section 1. Manages Spring Security **7.2.0**, Spring Framework 7.1.0, Testcontainers 2.0.5, JUnit Jupiter 6.1.3, Jackson 3.1.8 | https://repo1.maven.org/maven2/org/springframework/boot/spring-boot-dependencies/4.2.0/spring-boot-dependencies-4.2.0.pom |
+| Spring Security | **7.2.0** (managed by Boot 4.2.0) | [verified] `<spring-security.version>7.2.0</spring-security.version>`; source read at tag 7.2.0 (commit 00d5006) | same BOM ; https://github.com/spring-projects/spring-security/tree/7.2.0 |
+| Spring AI | **2.1.0** | [verified] see section 1 (Central `release` = 2.1.0, 2026-11-19) | https://repo1.maven.org/maven2/org/springframework/ai/spring-ai-bom/maven-metadata.xml |
+| MCP Java SDK (`io.modelcontextprotocol.sdk:mcp`, `mcp-core`, `mcp-json-jackson3`) | **2.2.0** (2026-11-13) | [verified] Central `release` = 2.2.0; `<mcp.sdk.version>2.2.0</mcp.sdk.version>` in the Spring AI root `pom.xml` at v2.1.0; [verified by run] resolved by `dependency:tree` | https://repo1.maven.org/maven2/io/modelcontextprotocol/sdk/mcp/maven-metadata.xml , https://github.com/spring-projects/spring-ai/blob/v2.1.0/pom.xml |
+| MCP specification | **2026-07-28** ("latest" in the docs navigation; 2025-11-25 is the previous one) | [verified] Its publication date: [unverified] (the version name is the date of the last breaking change) | `docs/docs.json` and `docs/docs/2026-07-28/learn/versioning.mdx` in https://github.com/modelcontextprotocol/modelcontextprotocol |
+| `com.github.dasniko:testcontainers-keycloak` | **4.4.1** (2026-11-21) | [verified] Central `release`; its 4.4.1 POM depends on Testcontainers 2.0.5 and is tested with `keycloak.version` 26.8.2; README badge "Keycloak-26.8". Spring Boot does not manage it | https://repo1.maven.org/maven2/com/github/dasniko/testcontainers-keycloak/maven-metadata.xml , https://repo1.maven.org/maven2/com/github/dasniko/testcontainers-keycloak/4.4.1/testcontainers-keycloak-4.4.1.pom |
+| Testcontainers | **2.0.5** (managed by Boot 4.2.0) | [verified] Use `org.testcontainers:testcontainers-junit-jupiter`: the old name `org.testcontainers:junit-jupiter` stops at 1.21.4 on Central and is not in the 2.0.5 BOM (the README of the Keycloak library still names it) | Central metadata of both artifacts ; https://github.com/dasniko/testcontainers-keycloak (README) |
+| `org.springaicommunity:mcp-server-security` | 0.1.14 (2026-08-06), **not used** | [verified] 0.x. Spring AI's documentation calls the project "work in progress ... community-driven ... not endorsed yet". Its POM is built against Boot 4.1.0, Security 7.1.0, Spring Framework 7.0.8 and MCP SDK 2.0.0, not against Boot 4.2 / Security 7.2 / SDK 2.2.0. [verified by run] it still compiled, started and gave 401 and tool calls with Boot 4.2.0 in a PoC. Documented limits: WebMVC only, STREAMABLE and STATELESS only (`MODERN` not mentioned), JWT only. Reason for not using it: a 0.x dependency out of line with the BOM, when Spring Security 7.2 plus an `azp` validator covers the need | https://repo1.maven.org/maven2/org/springaicommunity/mcp-server-security/maven-metadata.xml , its POM on Central , `spring-ai-docs/src/main/antora/modules/ROOT/pages/api/mcp/mcp-security.adoc` at spring-ai v2.1.0 |
+| nimbus-jose-jwt | 10.9.1 (transitive, managed by Boot) | [verified by run] `mvn dependency:tree`. 10.11 (2026-11-27) exists on Central; it is deliberately not overridden: the BOM's version is used | https://repo1.maven.org/maven2/com/nimbusds/nimbus-jose-jwt/maven-metadata.xml |
+| WireMock Spring Boot | 4.4.3 | [verified] see section 1. Used for a fake Keycloak (JWKS and `/token`) and the fake third party. Compatibility with Boot 4.2 and Jetty 12.1.15: [verified by run] the module's integration tests pass with it (locally and in run 46263594900). It brings `org.wiremock:wiremock-jetty12:3.13.2`, which brings `com.networknt:json-schema-validator` 1.5.9 and made the MCP server fail at start-up in tests (`NoClassDefFoundError com.networknt.schema.dialect.Dialects`); the module pins that library to 3.0.8, the version the MCP SDK 2.2.0 declares (3.0.9 is the latest on Central, 2026-11-03) | https://repo1.maven.org/maven2/org/wiremock/integrations/wiremock-spring-boot/maven-metadata.xml , `remediation-mcp-server/pom.xml` |
+| ArchUnit (`com.tngtech.archunit:archunit-junit5`) | **1.5.1** (2026-09-25) | [verified] latest on Central when the module was written (author's check of `maven-metadata.xml`); [verified by run] the 21 rules of `ArchitectureTest` pass | https://repo1.maven.org/maven2/com/tngtech/archunit/archunit-junit5/maven-metadata.xml |
+| JDK | 25 for the module | [verified by run] the module builds and tests on JDK 25.0.5.1 locally and on Temurin 25 in CI (`actions/setup-java`, run 46263594900). The research PoCs ran on JDK 21. Spring AI 2.1.0 is compiled for Java 17 | `.github/workflows/ci.yml` ; run 46263594900 |
+
+### 10.2 Keycloak 26.8.2: standard token exchange
+
+Sources are in the tag `26.8.2` of https://github.com/keycloak/keycloak. Nothing was executed.
+
+- **Status [verified].** Standard token exchange **V2** (RFC 8693) is supported and on by default
+  (`Profile.java`: `TOKEN_EXCHANGE_STANDARD_V2("Standard Token Exchange version 2", Type.DEFAULT, 2)`, feature
+  `token-exchange-standard:v2`), since Keycloak 26.2.0 (`docs/documentation/release_notes/topics/26_2_0.adoc`). Legacy V1
+  (`token-exchange`) is PREVIEW, off by default and deprecated since 26.6.0
+  (`docs/documentation/upgrading/topics/changes/changes-26_6_0.adoc`). Delegation (`act`) is a PREVIEW feature
+  (`token-exchange-delegation`).
+- **Use cases of V2 [verified]** (`docs/guides/securing-apps/token-exchange.adoc`, comparison table): internal to internal
+  (same realm) is supported. External to internal needs the JWT authorization grant; internal to external needs
+  identity brokering; impersonation (`requested_subject`) is not implemented in V2
+  (`StandardTokenExchangeProvider.supports()`). `resource` is not supported. `subject_token_type` must be
+  `urn:ietf:params:oauth:token-type:access_token`.
+- **Requesting client [verified].** Confidential client with the attribute `standard.token.exchange.enabled = "true"`
+  (`server-spi-private/.../OIDCConfigAttributes.java`; read by `OIDCAdvancedConfigWrapper.isStandardTokenExchangeEnabled`,
+  default `false`). A public client is refused. `serviceAccountsEnabled` is not required for the standard exchange.
+  Reference realm in Keycloak's own tests: `testsuite/integration-arquillian/tests/base/src/test/resources/token-exchange/testrealm-token-exchange-v2.json`.
+- **Subject token [verified].** It must contain the requesting client in `aud`, otherwise `403 access_denied` "Client is not within
+  the token audience" (`AbstractTokenExchangeProvider.forbiddenIfClientIsNotWithinTokenAudience`). A subject token with `act` or
+  `may_act` is rejected (`StandardTokenExchangeProvider.validateSubjectToken`). Hence the audience mapper on `frontend`.
+- **`audience` [verified].** Must be an existing `client_id` of the realm (`invalid_client` "Audience not found" otherwise). It filters the
+  `aud` of the result and cannot add one; an unavailable audience gives `invalid_request` "Requested audience not available"
+  (`StandardTokenExchangeProvider.checkRequestedAudiences`).
+- **Result [verified].** `sub` is kept, `azp` is the requesting client, no `act` in V2. Since 26.8.2, `exp` is capped at the subject token's `exp`
+  unless `allowTokenExpirationAfterSubjectTokenExpiration` is set (`docs/documentation/upgrading/topics/changes/changes-26_8_2.adoc`,
+  `StandardTokenExchangeProvider.capExpirationBySubjectToken`). Refresh tokens are refused by default. Revoking the subject token does not
+  revoke the exchanged token.
+- **Security [verified].** By default an exchange may ask for scopes and audiences that the subject token lacks ("upscoping"); the client
+  policy executor `downscope-assertion-grant-enforcer` forces downscoping (`token-exchange.adoc`;
+  `docs/documentation/server_admin/topics/clients/con-client-scopes.adoc`, "Downscoping"). "Full scope allowed" is deprecated and risky:
+  disable it and define role scope mappings (`changes-26_8_0.adoc`). Since 26.8.2 protocol mapper changes through the Admin REST API
+  need the manage-realm permission (`changes-26_8_2.adoc`).
+- **Realm import [verified in the docs].** `${VAR}` environment substitution is possible in import files; only `*.json` files at the root of
+  `/opt/keycloak/data/import` are read; an existing realm is not re-imported (`docs/guides/server/importExport.adoc`). The syntax of a
+  default value in the substitution is [unverified].
+- **[verified by run] against a real Keycloak 26.8.2 (run 46263594900, `local/keycloak/smoke.sh`, 37 checks, 0 failed; 34 checks in run 46261616816 before the `rogue-app`
+  checks were added; image from quay.io).** The realm imported with `${MCP_CLIENT_SECRET}` substituted (the exchange authenticated with that secret
+  and a wrong secret gave 401). A user token had `iss` pinned, `azp=frontend`, `aud` containing the server and not
+  `remediation-api`, a lifetime of 300 s, a `sub`, a `jti`, and `resource_access.remediation-mcp-server.roles` equal to
+  `[operator]` (alice) or `[viewer]` (bob). An `aud` of a single value is serialized as a **string**. The payload claim `typ` is
+  `Bearer`. An `other-app` token had no server audience. The exchange returned `aud == ["remediation-api"]` exactly, the same
+  `sub`, `azp=remediation-mcp-server`, `exp` not after the subject's, no `act`, no `resource_access`, an empty `scope`; a wrong
+  secret gave 401, `audience=frontend` (not granted) 400, an `other-app` subject token 403.
+- **[verified by run] `RealmTokenExchangeIT` (8 tests) in the same run**, on a real Keycloak started by Testcontainers:
+  among them the refusal of `subject_token_type=...:jwt` and the assertion that the **JOSE header** `typ` of an access token is
+  absent or `JWT`, which is what Spring's default `JwtTypeValidator` accepts. The test does not record which of the two it is.
+  Do not confuse this header with the payload claim `typ=Bearer` above.
+- **[unverified]** The exact JSON of the downscoping policy `downscope-assertion-grant-enforcer`: it is not in the realm.
+  The syntax of a default value in `${VAR}` substitution. Whether the `basic` and `acr` client scopes are needed in a minimal
+  realm: the import worked and `sub` is present, but the realm was not tried without them.
+- **[verified by run] `rogue-app`** (a realm client whose token has the server audience and `azp=rogue-app`), run 46263594900: `smoke.sh` found
+  `azp=rogue-app`, an `aud` containing `remediation-mcp-server`, and no role; `RealmTokenExchangeIT` (9 of 9) and `RemediationWithKeycloakIT` (7 of 7) passed,
+  including `should_give_rogue_app_a_token_with_the_server_audience_but_another_authorized_party` and
+  `should_answer_401_when_the_token_has_the_server_audience_but_comes_from_a_client_that_is_not_authorized`; `app-smoke.py` got 401 for it from the container.
+- **[verified by run] Keycloak limit found by CI.** A client `description` is stored in a `VARCHAR(255)` column: a 275-character description made the realm import,
+  and so Keycloak, fail at start-up (`Value too long for column "DESCRIPTION CHARACTER VARYING(255)"`, run 46263139257). `validate-realm.py` now checks every description.
+
+### 10.3 Spring Security 7.2.0 and Spring Boot 4.2.0
+
+Sources: tag `7.2.0` of spring-security and tag `v4.2.0` of spring-boot.
+
+- **Starters [verified].** `spring-boot-starter-security` and `spring-boot-starter-security-oauth2-resource-server` (the old
+  `spring-boot-starter-oauth2-resource-server` still exists but is deprecated); `spring-boot-starter-security-test` for tests.
+- **Resource server properties [verified]** (`OAuth2ResourceServerProperties.Jwt`): `issuer-uri`, `jwk-set-uri`, `jws-algorithms` (default
+  `RS256`), `audiences`, and others. With `jwk-set-uri` and `issuer-uri`, `iss` is checked without OIDC discovery. The validator chain adds
+  `JwtTypeValidator.jwt()` (`typ` equal to `JWT` or absent) by default.
+- **`exp` is optional by default [verified by run].** `JwtTimestampValidator.allowEmptyExpiryClaim = true` unless
+  `setAllowEmptyExpiryClaim(false)` is called. Declaring a validator bean with that setting makes Boot use it.
+- **Bearer sources [verified, verified by run].** `DefaultBearerTokenResolver` refuses the query string and the form body by default.
+- **Token exchange classes [verified]** (module `oauth2/oauth2-client`): `TokenExchangeGrantRequest`,
+  `RestClientTokenExchangeTokenResponseClient`, `TokenExchangeOAuth2AuthorizedClientProvider`,
+  `AuthorizationGrantType.TOKEN_EXCHANGE`. Default parameters [verified by run]: `grant_type`, `requested_token_type`,
+  `subject_token`, `subject_token_type` (and `scope` only if the registration has one); `audience` and `resource` are **not** sent by default.
+  `subject_token_type` is `...:jwt` for a `Jwt` (Keycloak refuses it, see 10.2) and can be forced with `setParametersCustomizer`; `audience`
+  is added with `addParametersConverter`. Client authentication `client_secret_basic` gave an `Authorization: Basic` header [verified by run].
+  Documentation: `docs/modules/ROOT/pages/servlet/oauth2/client/authorization-grants.adoc`.
+- **[verified by run] by this module.** `RestClientTokenExchangeTokenResponseClient` with `setRestClient(...)` taking a `RestClient` built from Boot's
+  injected builder worked functionally (form, Basic, audience, no scope), but `NoTokenLeakIT` then failed: with `org.springframework.web.client` at
+  DEBUG, `DefaultRestClient` printed the form, including `subject_token`, in clear (`Writing [{grant_type=[...], ..., subject_token=[eyJ...`). The module
+  therefore uses a manual exchange (`KeycloakTokenExchanger`) that streams the body, which Spring does not print. This is an observation on this
+  module, not a reading of the Spring source.
+- **Interceptor trap [verified].** `OAuth2ClientHttpRequestInterceptor` sends the request **without** an `Authorization` header when no
+  registration id is resolved or when the manager returns no token. This is why the server does not use it.
+- **Authorized client cache [verified].** The default `InMemoryOAuth2AuthorizedClientService` is a `ConcurrentHashMap` with no eviction, key
+  (registration id, principal name). The server does not use it.
+- **Starter traps [verified].** With `spring.security.oauth2.client.registration.*`, Boot may create repositories, a default manager and a
+  login filter chain. The server builds its `ClientRegistration` in code instead.
+- **Logging.** The Spring Security 7.2 documentation has no guidance on token logging. `AbstractOAuth2Token` and `Jwt` do not
+  override `toString()` and `AbstractAuthenticationToken#toString` prints `Credentials=[PROTECTED]` [verified]. [verified by run] At DEBUG,
+  `org.springframework.web.client` printed a form body (see above) and the MCP SDK (`io.modelcontextprotocol.spec.McpSchema`) printed each received
+  JSON-RPC message with its arguments; the module pins those loggers at INFO (`NoTokenLeakAtDefaultLevelsIT`). The logger `jdk.httpclient` at DEBUG does
+  not print the JDK client's headers; that depends on the system property `-Djdk.httpclient.HttpClient.log` (**unverified**, no test).
+- **401 header and metadata [verified by run].** Spring Security alone answers `WWW-Authenticate: Bearer resource_metadata="http://host/.well-known/oauth-protected-resource"`,
+  and in 7.2 the endpoint itself is served by `OAuth2ProtectedResourceMetadataFilter` (added by `oauth2ResourceServer`): `ResourceServerSecurityIT` and the real jar of
+  this module returned 200 with `authorization_servers` equal to the issuer and `resource` equal to the **root of the host**, not `/mcp`. The filter sets
+  `tls_client_certificate_bound_access_tokens` to `true` by default; the module sets it to `false`.
+
+### 10.4 Spring AI 2.1.0 MCP server and client
+
+Sources: tag `v2.1.0` of spring-ai (`.adoc` files under `spring-ai-docs/src/main/antora/modules/ROOT/pages/api/mcp/`).
+
+- **Starter [verified].** `org.springframework.ai:spring-ai-starter-mcp-server-webmvc`. It depends on `spring-boot-starter-web`, which Boot 4.2.0
+  marks deprecated in favour of `spring-boot-starter-webmvc`. The module's `pom.xml` excludes it and uses `spring-boot-starter-webmvc`: [verified by run] the module builds and its tests pass that way (locally, and in run 46261616816).
+- **Annotations [verified].** `org.springframework.ai.mcp.annotation.McpTool` and `McpToolParam` (module `spring-ai-mcp-annotations`). The old
+  `org.springaicommunity.mcp.annotation` package is not Spring AI 2.1.0's.
+  `@McpTool.McpAnnotations` has `readOnlyHint` (default `false`), `destructiveHint` (default `true`), `idempotentHint` (default `false`),
+  `openWorldHint` (default `true`) [verified; the values were returned by `tools/list` in the PoC]. Declare all four.
+- **Properties [verified in `McpServerProperties` and related classes]:** `spring.ai.mcp.server.protocol` = `SSE | STREAMABLE | STATELESS | MODERN`
+  (Spring AI's own code default is `STREAMABLE`; **this module sets `MODERN` as its default**, `${REMEDIATION_MCP_PROTOCOL:MODERN}`; `MODERN` = revision 2026-07-28, new in 2.1.0), `type` = `SYNC | ASYNC`,
+  `streamable-http.mcp-endpoint` (default `/mcp`), `tool-callback-converter` (default `true`: every `ToolCallback` and `ToolCallbackProvider` bean
+  is also published as an MCP tool). The session idle timeout is not a property; it is set through a
+  `McpServerCustomizer<WebMvcStreamableServerTransportProvider.Builder>` bean, and Spring AI ignores that bean under `MODERN`.
+- **`MODERN` properties and behaviour [verified].** Prefix `spring.ai.mcp.server.modern` (`McpServerModernProperties`,
+  `auto-configurations/mcp/spring-ai-autoconfigure-mcp-server-common/.../properties/` at spring-ai tag v2.1.0): `mcp-endpoint` (`/mcp`, POST only),
+  `supported-versions` (default: the latest revision only), `subscriptions` (default `true`), `max-request-size` (default 16 MB), `keep-alive-interval` (30 s),
+  `request-state-secret` (absent: a random key per instance), `discover-ttl` 0 and `discover-cache-scope` private, `list-ttl` 0. The module sets
+  `subscriptions: false` and `max-request-size: 64KB`. In the SDK 2.2.0 sources (`io/modelcontextprotocol/modern/server/McpServer.java`, in the `mcp-core` sources jar) an
+  `initialize` without a modern version is answered with `UNSUPPORTED_PROTOCOL_VERSION` ("this server does not support the initialize handshake"):
+  the modern server is **not dual-era**. `ParamHeaderValidator` logs argument values at DEBUG when it rejects a parameter-header call (not used here).
+  `ModernTransportLifecycle.stop()` (`.../McpServerModernWebMvcAutoConfiguration.java`) calls `WebMvcModernServerTransport.closeGracefully()`, which sets `closing = true`
+  (`mcp/transport/mcp-spring-webmvc/.../WebMvcModernServerTransport.java`); nothing resets it in `start()` (found by the author as HTTP 503 after a context pause/restore).
+- **Request thread [verified by run].** With `type: SYNC` on a servlet stack, tools run on the HTTP request thread
+  (`McpServerAutoConfiguration.servletMcpSyncServerCustomizer` sets `immediateExecution(true)`), and `SecurityContextHolder` returns the
+  `JwtAuthenticationToken` inside a `@McpTool` method. Not valid for `ASYNC`; `STATELESS` and `MODERN` with security are **unverified**.
+- **Tool exceptions [verified, verified by run].** A `RuntimeException` (including `AccessDeniedException` from `@PreAuthorize`) becomes a
+  `CallToolResult` with `isError=true` and a message the model can read, not an HTTP 403.
+- **Tools from `@Bean` [verified by run].** A class with `@McpTool` methods and no stereotype is found if the `@Bean` method's return type is the
+  concrete class; with `Object` the tools do not appear. [verified by run] A **package-private** tool class with package-private `@McpTool` methods is found and invoked (`RemediationFlowIT`: `tools/list` returns the four tools with their annotations).
+- **Client [verified by run].** `McpSyncClient` with `transportContextProvider(Supplier<McpTransportContext>)` and a
+  `McpSyncHttpClientRequestCustomizer` (`io.modelcontextprotocol.client.transport.customizer`) sets `Authorization: Bearer <jwt>` per request; one
+  shared client used with two users delivered each identity. `spring.ai.mcp.client.initialized=true` (default) makes the context fail against a
+  protected server (401 at start-up).
+- **`_meta` leak [verified by run].** `SyncMcpToolCallback` converts the whole `ToolContext` (except the `exchange` key) into the `_meta` of the MCP
+  request by default (`ToolContextToMcpMetaConverter.defaultConverter()`). A `ToolContextToMcpMetaConverter.noOp()` bean is documented
+  (`mcp-client-boot-starter-docs.adoc`); `ReferenceHostIT` registers it and checks that a `ToolContext` entry (`tenant`) does not reach the server's `_meta`. The server itself has no MCP client, so the converter is a client-side concern.
+- **[verified by run] by this module.** The MCP SDK validates tool arguments against the JSON schema **before** the application code runs: a missing or mistyped argument gives `isError=true` with a text that names the property or type, never the value. `type: SYNC` plus `protocol: MODERN` keeps the security context on the request thread and passed an earlier 3-test `ModernProtocolIT` with a fake Keycloak (locally and in CI); since the default switched, `ModernProtocolIT` has 12 tests and `StreamableFallbackIT` 10 (local run, JDK 25, below). With `STREAMABLE`, the client's `DELETE` that closes a session is not sent through the `transportContextProvider` (the calling thread's token is not available to it), so a host that reads the token from a `ThreadLocal` leaves the session open and the server's graceful shutdown waits (30 s). `spring.ai.mcp.server.tool-callback-converter: false` is set but not tested on its own (the application has no `ToolCallback` bean).
+- **[verified by run] by this module, local run (JDK 25), default `MODERN`.** The default is proven with no property set (the modern transport bean is present, the
+  session-based provider absent) and by mutation (default put back to `STREAMABLE`: `ModernProtocolIT` 10 red, `RemediationFlowIT` 17 in error, `ResourceServerSecurityIT` 2 red;
+  restored). `server/discover` answers `supportedVersions == ["2026-07-28"]` (expected value from `schema/2026-07-28/schema.ts` `LATEST_PROTOCOL_VERSION`), 401 without a token, 200 with one;
+  the 27-case audience matrix is replayed through it. No `Mcp-Session-Id` and no `initialize`. A classic `initialize` gets HTTP 400 and JSON-RPC `-32022`. Missing
+  `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name`: 400 `-32020`; no `params`: 400 `-32602`; unknown method: 404 `-32601`; body over 64 KB: 413. The Spring AI 2.1.0 client
+  (`SyncModernMcpToolCallbackProvider`, `io.modelcontextprotocol.modern.client`) speaks the revision; a `ThreadLocal` token set by the `transportContextProvider` reaches the
+  `McpHttpRequestCustomizer` through the `McpTransportContext` and goes in the header only; `ToolContextToMcpMetaConverter.noOp()` keeps a `ToolContext` entry out of the body
+  (negative control with `defaultConverter()`: it goes in). At DEBUG, `io.modelcontextprotocol.modern.JsonRpc` prints a JWT passed as a tool argument; the logger is pinned at INFO.
+  In CI ([run 46275886634](https://github.com/McKratt/execution-agent/actions/runs/46275886634), commit be9d9bc): the 16 real-Keycloak tests (9 + 7) and the container smoke (22 checks) passed on `MODERN`.
+  **Not proven:** any real host, `Origin` validation, and the client auto-configuration
+  `spring.ai.mcp.client.streamable-http.connections.<n>.protocol=MODERN` (the client starter is not a dependency of the module).
+- **Client protocol.** `spring.ai.mcp.client.streamable-http.connections.<name>.protocol` is `LEGACY` (default) or `MODERN` [verified].
+
+### 10.5 MCP specification and model platforms
+
+Files are in https://github.com/modelcontextprotocol/modelcontextprotocol (`main`), published under
+`modelcontextprotocol.io/specification/2026-07-28/...`.
+
+- **Revision 2026-07-28 [verified]** (`docs/specification/2026-07-28/changelog.mdx`): no more `initialize` handshake and no `Mcp-Session-Id`
+  (each request carries its version and capabilities in `_meta`), `server/discover`, no SSE resumption, `Mcp-Method` and `Mcp-Name` headers on
+  POST; Dynamic Client Registration is deprecated in favour of Client ID Metadata Documents.
+- **Authorization [verified]** (`docs/specification/2026-07-28/basic/authorization/index.mdx` and `security-considerations.mdx`): optional; HTTP
+  servers "SHOULD conform"; the protected server is an OAuth 2.1 resource server; RFC 9728 metadata is a **MUST** with a `WWW-Authenticate: Bearer
+  resource_metadata` challenge; audience validation is a MUST; `Authorization: Bearer` on every HTTP request; no token in the query string; no
+  token passthrough. Token exchange (RFC 8693) is **not mentioned** (a search for "8693", "token exchange" and "on-behalf" found nothing).
+  The only RFC 8693 use in the MCP ecosystem is the Enterprise-Managed Authorization extension, where the **client** exchanges
+  (`modelcontextprotocol/ext-auth`, `specification/stable/enterprise-managed-authorization/2026-07-28/enterprise-managed-authorization.mdx`).
+- **Tools [verified]** (`docs/specification/2026-07-28/server/tools.mdx`): servers MUST validate inputs, apply access control, rate limit and
+  sanitize outputs; annotations are untrusted unless the server is trusted; there SHOULD be a human in the loop. `ToolAnnotations` defaults in
+  `schema/2026-07-28/schema.ts`.
+- **Anthropic MCP connector [verified]** (https://platform.claude.com/docs/en/agents-and-tools/mcp-connector, beta; beta headers
+  `mcp-client-2026-09-15` or `mcp-client-2025-11-20`): `mcp_servers[].authorization_token` exists ("OAuth authorization token if required by the
+  MCP server"); the API consumer handles the OAuth flow and refresh; only tool calls are supported; the server must be public over Streamable HTTP
+  or SSE; `configs[tool].enabled=false` can deny tools; the connector "is not covered by ZDR arrangements". The page links to the 2025-11-25
+  authorization specification. **Not stated, so [unverified]:** that the token is sent in the `Authorization` header, that it is invisible to the model,
+  that it is not logged, and that the connector works with a server on 2026-07-28.
+- **OpenAI [partly verified].** The MCP tool of the Responses API has `authorization` and `require_approval` fields (read in
+  `src/openai/types/responses/tool.py` of https://github.com/openai/openai-python). The OpenAI documentation could not be read; visibility to the
+  model, header transport and logging are **unverified**.
+- **Amazon Bedrock / AgentCore:** **unverified** (documentation not reachable).
+- **OWASP [verified; the MCP Top 10 is a beta].** MCP01:2025 (`OWASP/www-project-mcp-top-10`, `2025/MCP01-2025-Token-Mismanagement-and-Secret-Exposure.md`);
+  LLM02:2026 and LLM03:2026 (`GenAI-Security-Project/GenAI-LLM-Top10`, `2026/final/LLM02_SensitiveInformationDisclosure.md`,
+  `LLM03_ExcessiveAgency.md`).
+
+### 10.6 Unverified points
+
+1. Anthropic: header transport, invisibility to the model, logging and retention of the token (the connector is not covered by ZDR); compatibility of the
+   connector with MCP 2026-07-28, the module's default, which refuses a classic `initialize` (the connector documentation links to 2025-11-25). Whether any real host speaks
+   2026-07-28. OpenAI and Bedrock documentation.
+2. The JSON of the downscoping policy `downscope-assertion-grant-enforcer`, which is **not done**; the syntax of a default value in `${VAR}` realm substitution;
+   whether a minimal realm without the `basic` and `acr` scopes imports.
+3. The exact value of the JOSE header `typ` of a Keycloak 26.8 access token: `RealmTokenExchangeIT` asserts it is absent or `JWT` (passed in runs 46261616816 and 46263594900)
+   but does not record which.
+4. The `docker.io/keycloak/keycloak:26.8.2` fallback image (never pulled by this project).
+5. `STATELESS` with Spring Security; `type: ASYNC` and the security context; the Spring AI modern transport after a stop/start (known 503 bug, 10.4); `spring.ai.mcp.server.tool-callback-converter: false` on its own.
+6. The JDK client's header log (`-Djdk.httpclient.HttpClient.log`) and the `jdk.httpclient` logger; `Origin` validation (DNS rebinding), which the MCP transport
+   specification asks for and the module does not do.
+7. Whether a real, non-WireMock third party would reject a POST with a body as the first request of an h2c upgrade (the module forces HTTP/1.1).
+8. Everything outside the scope of run 46263594900: a real third-party service, `REMEDIATION_DRY_RUN=false` in the container, load, a real model platform,
+   and the versions a real host supports.
+
+### 10.7 CI runs and what they showed
+
+All runs were started by hand (`workflow_dispatch`) on the branch `claude/eager-wright-p6u5po`; results are read from the job logs
+(`gh api repos/McKratt/execution-agent/actions/runs/<id>/jobs`). Each failure was a real defect that the run found.
+
+| Run | Commit | Result | Cause |
+|---|---|---|---|
+| [46259739625](https://github.com/McKratt/execution-agent/actions/runs/46259739625) | 3907197 (work-in-progress snapshot) | red: agent `build` and `mcp-server`; `keycloak-realm-smoke` green | `build` of the existing agent: HTTP 429 answers from Maven Central appear in its log (transient; the job passed in every later run). `mcp-server`: one failing test of the unfinished module, `RemediationFlowIT.should_answer_invalid_input_without_echo_when_the_arguments_are_hostile` |
+| [46261616816](https://github.com/McKratt/execution-agent/actions/runs/46261616816) | 51bc774 | red: `mcp-server`; `keycloak-realm-smoke`, agent `build` and `docker` green | 82 of 83 integration tests green (surefire 124 of 124); `RealmTokenExchangeIT` 8 of 8; `RemediationWithKeycloakIT` 5 of 6: `should_scale_and_read_the_status_when_alice_is_an_operator` got `UPSTREAM_UNAVAILABLE` because of the h2c upgrade of the JDK client (ARCHITECTURE 8.8); fixed in 005988e |
+| [46263139257](https://github.com/McKratt/execution-agent/actions/runs/46263139257) | 005988e | red: `keycloak-realm-smoke`, `mcp-server-app-smoke` and `mcp-server`; agent `build` and `docker` green | Keycloak did not start: the `rogue-app` client description had 275 characters (`Value too long for column "DESCRIPTION CHARACTER VARYING(255)"`); in `mcp-server`, `RealmTokenExchangeIT` had an initialization error and `RemediationWithKeycloakIT` 7 errors for the same reason. Fixed in 1f1e94d, and `validate-realm.py` now checks 255 characters |
+| [46263594900](https://github.com/McKratt/execution-agent/actions/runs/46263594900) | 1f1e94d | **green, 6 of 6 jobs** | `mcp-server`: surefire 131, failsafe 90, 0 failures, 0 skipped; `RealmTokenExchangeIT` 9 of 9, `RemediationWithKeycloakIT` 7 of 7, `FirstRequestWithBodyIT` green; the checks "Keycloak ITs ran" (`tests > 0`, skipped, failures and errors all 0) and "no JWT in test output" (27 files scanned) passed. `keycloak-realm-smoke`: 37 passed, 0 failed. `mcp-server-app-smoke`: 21 passed, 0 failed (health, 401 with `resource_metadata`, metadata 200 with `authorization_servers == [http://localhost:8180/realms/remediation]`, `other-app` and `rogue-app` 401, alice's four tools and results, bob `DENIED` on restart, no JWT or client secret in responses; protocol `2025-06-18` proposed by the script and answered by the server, `protocol: STREAMABLE`). `mcp-server-docker`: image built. Agent `build` (102 unit and 24 integration tests) and `docker`: green |
+| [46264297885](https://github.com/McKratt/execution-agent/actions/runs/46264297885) | 19f863d (a change to the diagram only) | **green, 6 of 6 jobs** (job list read; logs not re-read) | still the `STREAMABLE` default |
+| [46275886634](https://github.com/McKratt/execution-agent/actions/runs/46275886634) | be9d9bc (revision-2026-07-28 default, D17) | **green, 6 of 6 jobs** | `mcp-server`: surefire 131, failsafe 110, 0 failures, 0 skipped; `RealmTokenExchangeIT` 9 of 9, `RemediationWithKeycloakIT` 7 of 7 against a real Keycloak 26.8.2 on the default protocol; `ModernProtocolIT` 12, `StreamableFallbackIT` 10, `ReferenceHostIT` 3; the "Keycloak ITs ran" step and the JWT scan (28 output files) passed. `keycloak-realm-smoke`: 37 passed, 0 failed. `mcp-server-app-smoke`: 22 passed, 0 failed (`server/discover` declared `['2026-07-28']`, no `Mcp-Session-Id` in any response, `other-app` and `rogue-app` 401, alice's tools, bob `DENIED`). `mcp-server-docker`: image built. Agent `build` (102 unit, 24 integration tests): green |
+
+That table is the whole CI evidence: fully green runs on three commits, the last one on the revision-2026-07-28 default, all with a fake third-party service and no real model host. The module is a proof of concept and nothing here says
+more than the tests of that run do. The first three rows show the value of the validation: each caught a defect that the local runs had not (a test of the unfinished
+code, an HTTP/1.1 problem hidden by the order of the tests, and a realm file that Keycloak refused to import).
+
+Still **not** shown by any run: the items in 10.6 (platform behaviour, MCP 2026-07-28 with a real host, a non-WireMock third party, dry-run off in the container, load).
