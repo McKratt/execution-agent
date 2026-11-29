@@ -110,8 +110,9 @@ class NoTokenLeakIT extends AbstractToolFlowIT {
 
     /**
      * Known limit, observed here: a host that wrongly puts a JWT in a tool argument, WITH a valid Authorization header,
-     * gets it into the server's log when the MCP SDK logs at DEBUG ({@code io.modelcontextprotocol.spec.McpSchema}
-     * prints each received JSON-RPC message). Nothing else prints it. That is why application.yaml pins these loggers
+     * gets it into the server's log when the MCP SDK logs at DEBUG ({@code io.modelcontextprotocol.modern.JsonRpc}
+     * prints each received JSON-RPC message; the STREAMABLE fallback has the same flaw in
+     * {@code io.modelcontextprotocol.spec.McpSchema}). Nothing else prints it. That is why application.yaml pins these loggers
      * at INFO and the README forbids DEBUG in production; see {@link NoTokenLeakAtDefaultLevelsIT} for the default.
      */
     @Test
@@ -133,6 +134,6 @@ class NoTokenLeakIT extends AbstractToolFlowIT {
             .map(line -> line.split("\\s+", 8)[6])
             .distinct()
             .toList();
-        assertThat(serverLoggers).containsExactly("io.modelcontextprotocol.spec.McpSchema");
+        assertThat(serverLoggers).containsExactly("io.modelcontextprotocol.modern.JsonRpc");
     }
 }
