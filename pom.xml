@@ -30,7 +30,7 @@
 
         <!-- Test libraries not managed by Spring Boot. -->
         <wiremock-spring-boot.version>4.4.3</wiremock-spring-boot.version>
-        <greenmail.version>2.1.15</greenmail.version>
+        <greenmail.version>2.1.16</greenmail.version>
 
         <!-- Defined (empty) so that the late-evaluated @{argLine} below always resolves, also when no
              other plugin (e.g. JaCoCo) sets it. -->
