@@ -35,7 +35,7 @@
                testcontainers-keycloak 4.4.1 (2026-11-21).
              Managed by the Boot BOM: Testcontainers 2.0.5 (latest 2.0.5), nimbus-jose-jwt 10.9.1
              (Central has 10.11, the Boot BOM is kept on purpose), JSpecify 1.0.x. -->
-        <wiremock-spring-boot.version>4.4.3</wiremock-spring-boot.version>
+        <wiremock-spring-boot.version>4.4.5</wiremock-spring-boot.version>
         <archunit.version>1.5.1</archunit.version>
         <testcontainers-keycloak.version>4.4.1</testcontainers-keycloak.version>
 
