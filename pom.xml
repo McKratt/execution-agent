@@ -24,7 +24,7 @@
         <maven.compiler.release>${java.version}</maven.compiler.release>
 
         <!-- Spring AI 2.1.0 GA, built and tested by the Spring AI team against Spring Boot 4.2.0. -->
-        <spring-ai.version>2.1.0</spring-ai.version>
+        <spring-ai.version>2.1.1</spring-ai.version>
         <!-- Keep aligned with the bedrockruntime version used by Spring AI 2.1.0 (awssdk.version in its root pom). -->
         <aws-sdk.version>2.55.14</aws-sdk.version>
 
