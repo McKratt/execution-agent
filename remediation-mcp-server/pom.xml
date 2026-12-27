@@ -27,7 +27,7 @@
 
         <!-- Spring AI 2.1.0 GA (Maven Central 2026-11-19), built against Spring Boot 4.2.0. It brings the MCP Java
              SDK 2.2.0. -->
-        <spring-ai.version>2.1.0</spring-ai.version>
+        <spring-ai.version>2.1.1</spring-ai.version>
 
         <!-- Libraries not managed by the Spring Boot / Spring AI BOMs. Latest stable on Maven Central, checked on
              2026-11-29 (maven-metadata.xml):
